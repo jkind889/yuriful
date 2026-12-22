@@ -18,22 +18,22 @@ export interface Size {
 
 export const clampZoom = (z: number) => clamp(z, MIN_ZOOM, MAX_ZOOM)
 
-/** Zoom to `zoom` keeping the scene point under `screen` fixed. */
-export function zoomAround(vp: Viewport, screen: Point, zoom: number): Viewport {
-  const next = clampZoom(zoom)
+/** Zoom to `zoom` keeping the scene point under `screen` fixed. The phone view goes further out than the editor (`min`). */
+export function zoomAround(vp: Viewport, screen: Point, zoom: number, min = MIN_ZOOM): Viewport {
+  const next = clamp(zoom, min, MAX_ZOOM)
   const sceneX = (screen.x - vp.panX) / vp.zoom
   const sceneY = (screen.y - vp.panY) / vp.zoom
   return { zoom: next, panX: screen.x - sceneX * next, panY: screen.y - sceneY * next }
 }
 
-/** Viewport that fits `bounds` inside `size` with padding; never zooms in past 100%. */
-export function fitViewport(bounds: Rect | null, size: Size, padding = 80): Viewport {
+/** Viewport that fits `bounds` inside `size` with padding; never zooms in past 100%, nor out past `min`. */
+export function fitViewport(bounds: Rect | null, size: Size, padding = 80, min = MIN_ZOOM): Viewport {
   if (!bounds || size.width <= 0 || size.height <= 0) return { zoom: 1, panX: 0, panY: 0 }
   const w = Math.max(1, bounds.right - bounds.left)
   const h = Math.max(1, bounds.bottom - bounds.top)
   const availW = Math.max(1, size.width - padding * 2)
   const availH = Math.max(1, size.height - padding * 2)
-  const zoom = clampZoom(Math.min(1, availW / w, availH / h))
+  const zoom = clamp(Math.min(1, availW / w, availH / h), min, MAX_ZOOM)
   const cx = (bounds.left + bounds.right) / 2
   const cy = (bounds.top + bounds.bottom) / 2
   return { zoom, panX: size.width / 2 - cx * zoom, panY: size.height / 2 - cy * zoom }

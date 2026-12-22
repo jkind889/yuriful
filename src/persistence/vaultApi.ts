@@ -69,6 +69,8 @@ export interface BoardRow {
   state: 'ok' | 'newer' | 'unreadable' | 'busy'
   /** P11: how many proposals of this board still have an undecided item (0 for none). */
   pending: number
+  /** How many questions of agents on this board wait for an answer; absent for none. The phone view's list alone counts them. */
+  questions?: number
   /** True only on an agent-created board whose owner enabled direct agent edits. */
   directEdits?: boolean
 }
@@ -110,6 +112,9 @@ export type VaultAnswer = VaultInfo & { vault: string }
 
 /** The header that carries the tab's vault key (rule 28c). */
 export const VAULT_HEADER = 'X-Yuriful-Vault'
+
+/** Marks a request as a phone's. The private link writes it on what it forwards and passes on none a page sent. */
+export const PHONE_HEADER = 'X-Yuriful-Phone'
 
 /** Rule 28d: the request's key is not this folder's. Nothing was read or written; `folder` is the folder Yuriful runs on now. */
 export interface OtherVaultAnswer {
@@ -161,6 +166,17 @@ export interface SaveRequest {
   text?: string
   author?: EntryAuthor
   at?: number
+  /**
+   * The rows of a waiting proposal this save applies, with what they made: a phone's Accept. The board and the
+   * outcomes are stored as one decision, or neither is. A phone's save must carry it. A computer's never does.
+   */
+  accept?: ProposalAcceptance
+}
+
+/** Every outcome is `accepted`. */
+export interface ProposalAcceptance {
+  proposal: string
+  outcomes: ProposalOutcomeEntry[]
 }
 
 export type SaveAnswer =
@@ -180,6 +196,10 @@ export type SaveAnswer =
   | { ok: false; error: 'bad-request'; detail: string }
   /** B32: the board lies in this computer's bin and not in `boards/`. Nothing was written. Sent with status 410. */
   | { ok: false; error: 'deleted' }
+  /** Only a phone's save: a tab has the board open with something unsaved in it. Nothing was written. Sent with status 409. */
+  | { ok: false; error: 'being-edited' }
+  /** Only a save with `accept`: a row it names was already accepted or rejected. Nothing was written. Sent with status 409. */
+  | { ok: false; error: 'decided' }
 
 /**
  * What rename, duplicate, delete and restore answer: the file afterwards (for delete, the entry in the
@@ -188,7 +208,7 @@ export type SaveAnswer =
  */
 export type ActionAnswer =
   | { ok: true; file: string }
-  | Exclude<SaveAnswer, { ok: true } | { error: 'need-board' } | { error: 'missing' }>
+  | Exclude<SaveAnswer, { ok: true } | { error: 'need-board' | 'missing' | 'being-edited' | 'decided' }>
   | { ok: false; error: 'other-board' }
 
 /**
@@ -244,7 +264,7 @@ export interface ImageUpload {
   ids: string[]
 }
 
-export type ImageAnswer = { ok: true; file: string } | Exclude<SaveAnswer, { ok: true } | { error: 'need-board' } | { error: 'missing' }>
+export type ImageAnswer = { ok: true; file: string } | Exclude<SaveAnswer, { ok: true } | { error: 'need-board' | 'missing' | 'being-edited' | 'decided' }>
 
 /** The cookie that carries the access token (rule 28). */
 export const TOKEN_COOKIE = 'yuriful_token'
@@ -291,7 +311,8 @@ export type PreviewAnswer =
  * `GET /api/live` upgrades to a WebSocket, under rule 28 like every route. A tab connects with
  * `?role=tab&board=<file>&tabId=<id>&vault=<key>`, an agent's tools with `?role=agent&name=<client name>`.
  * A tab sends `LiveTabMessage`s and hears `LiveServerMessage`s; an agent sends nothing and only keeps
- * the link open, so the header can say it is connected.
+ * the link open, so the header can say it is connected. A phone's page asks for a tab, and the private link
+ * attaches it as `?role=viewer`: it hears what a tab hears, and what it sends is dropped.
  */
 export const LIVE_PATH = '/api/live'
 
@@ -310,6 +331,8 @@ export interface LiveContext {
   active: boolean
   /** True while the tab has unsaved edits, a save in flight, or an open gesture/text/crop/field edit. */
   busy?: boolean
+  /** The tab has stopped saving for good: it is `busy`, but has no save to come. */
+  readOnly?: boolean
   /** When the tab took this, milliseconds since the epoch. */
   at: number
 }
@@ -347,7 +370,7 @@ export type LiveNoteMessage =
   | { type: 'note-renamed'; from: string; to: string; updatedBoards?: string[] }
   | { type: 'links-renamed'; source: string; changes: WikiRename[]; updatedBoards: string[] }
 
-/** Sent to open tabs when an agent or another view changes a board directly (direct edits, rename, or toggle). */
+/** Sent to tabs and phones when an agent or a phone changes a board (or its direct edits are switched), and to phones alone when the computer or a Mac does. */
 export interface LiveBoardMessage {
   type: 'board-changed'
   boardId: string

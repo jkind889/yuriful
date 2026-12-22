@@ -101,6 +101,33 @@ describe('HttpBoardStore: what it sends', () => {
     expect(fetch.mock.calls.filter(([url]) => String(url).includes('/api/assets/')).map(([, init]) => init?.method ?? 'GET')).toEqual(['GET', 'HEAD', 'HEAD', 'HEAD'])
   })
 
+  it('is not stopped by a file missing from the very board it holds', async () => {
+    const doc = plainDoc('A', ['photo'])
+    const held = { ...answer('A'), text: writeBoardFile(doc, { id: 'one', savedBy: 'here' }), images: [['photo', 'cover-photo.png']] }
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json(held))
+      .mockResolvedValueOnce(new Response('bytes'))
+      .mockResolvedValueOnce(Response.json({ ...held, images: [['photo', null]] }))
+    const store = new HttpBoardStore({ board: held.file })
+    await store.load()
+    const prepare = vi.fn(async () => false)
+    expect(await store.reloadExternal(undefined, prepare)).toBeNull()
+    expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ token: { kind: 'rev', rev: 'A' } }))
+  })
+
+  it('sends an accepted proposal even when the board has all of it already', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json(answer('A')))
+      .mockImplementation(async (_url, init) => Response.json({ ok: true, file: 'A.board.jsonl', rev: (JSON.parse(String(init!.body)) as { rev: string }).rev }))
+    const store = new HttpBoardStore({ board: 'A.board.jsonl' })
+    const { doc, token } = (await store.load())!
+    const accept = { proposal: 'p1', outcomes: [{ n: 1, state: 'accepted' as const }] }
+    await store.save(doc, token, none)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    await store.save(doc, token, none, undefined, accept)
+    expect(JSON.parse(String(fetch.mock.calls[1]![1]!.body))).toMatchObject({ base: 'A', accept })
+  })
+
   it('discards a stale read even if a concurrent save finished while it waited', async () => {
     let finishRead!: (response: Response) => void
     const read = new Promise<Response>(resolve => { finishRead = resolve })

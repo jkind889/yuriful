@@ -11,11 +11,13 @@
  *   last known words, read-only. Until that first read has answered with the file, the card shows the
  *   words the board stored and cannot be changed, as a waiting copy cannot (N5): nothing typed is then
  *   replaced by the read. A read that fails is asked again every two seconds while the board names the
- *   note. A note whose words the tab already has (`adopt`: Add note…, Choose file…, Turn into note, a
- *   copy's file) needs no read.
+ *   note. All of them are read again when the live link comes back after a break (`reread`), which holds
+ *   back no save. A note whose words the tab already has (`adopt`: Add note…, Choose file…, Turn into
+ *   note, a copy's file) needs no read.
  * - S2. A card whose words differ from its file's (typed into, formatted, an undo or redo) writes them
  *   to the file, changing only the lines touched (`writeNoteMarkdown` over the file as last read, rule
- *   66), against the revision last read. Saves of one note go one at a time, half a second after the
+ *   66), against the revision last read. A card that shows exactly what its file shows is not changed, whatever
+ *   the file holds that a card can't show (`markdownOfBlocks`). Saves of one note go one at a time, half a second after the
  *   last change, and at once when the edit ends or the page is hidden. A board shows a note on one card
  *   at most (N4): what is saved for a note is its one card's words, and the answer to a save changes no card.
  * - S3. A save refused as stale (409) is merged line by line with what the file holds now
@@ -50,7 +52,7 @@ import { canonicalTextContent, contentOfBlocks, legacyToBlocks, plainTextOf, wit
 import { DEFAULT_FONT } from '../model/richText.ts'
 import type { BlockNode, FontId, TextRecord } from '../model/types.ts'
 import { blocksToNoteDoc, mergeNoteLines, noteDocToBlocks, readNoteMarkdown, sanitizeNoteName, writeNoteMarkdown } from '../model/notes/index.ts'
-import type { NoteDocument } from '../model/notes/index.ts'
+import type { NoteBlock, NoteDocument } from '../model/notes/index.ts'
 import { rewriteWikiMarkdown, type WikiRename } from '../model/wikiLinks.ts'
 import { textRevision } from '../persistence/sha256.ts'
 import { lcsStringMatches } from '../model/notes/noteMerge.ts'
@@ -73,10 +75,41 @@ export function blocksOfText(rec: NoteTextSource): BlockNode[] {
 // note card's words exactly as the editor does (agent canvas Slice 7). Re-exported here for the editor.
 export { contentOfBlocks, withBlocks }
 
-/** The Markdown a card's words write over the file as last read (`base`), or fresh when there is none. */
+/** A note's file as a card in `font` can show it. */
+interface NoteOnCard {
+  font: FontId
+  /** The words the card shows for it, as `blocksOfText` gives them. */
+  shown: string
+  /** The file without the fonts the card has anyway: the card's words don't name those. */
+  base: NoteDocument
+}
+
+/** Asked for every note card at every edit, so each file read is worked out once per font. */
+const onCards = new WeakMap<NoteDocument, NoteOnCard>()
+
+function noteOnCard(doc: NoteDocument, font: FontId = DEFAULT_FONT): NoteOnCard {
+  const known = onCards.get(doc)
+  if (known?.font === font) return known
+  const withoutFont = (key: string, value: unknown) => (key === 'font' && value === font ? undefined : value)
+  const made: NoteOnCard = {
+    font,
+    shown: JSON.stringify(blocksOfText(contentOfBlocks(noteDocToBlocks(doc, font), { font }))),
+    base: { ...doc, originalBlocks: JSON.parse(JSON.stringify(doc.originalBlocks ?? doc.blocks, withoutFont)) as NoteBlock[] },
+  }
+  onCards.set(doc, made)
+  return made
+}
+
+/**
+ * The Markdown a card's words write over the file as last read (`base`), or fresh when there is none. A card
+ * that shows exactly what the file shows on it gives the file's own bytes: some files hold what no card can
+ * show (blank lines only, a font that is also the card's), and that is not a change.
+ */
 export function markdownOfBlocks(blocks: readonly BlockNode[], font: FontId | undefined, base?: NoteDocument | null): string {
-  const doc = blocksToNoteDoc(blocks, font)
-  return base ? writeNoteMarkdown(doc, base) : writeNoteMarkdown(doc)
+  if (!base) return writeNoteMarkdown(blocksToNoteDoc(blocks, font))
+  const file = noteOnCard(base, font)
+  if (base.source !== undefined && JSON.stringify(blocks) === file.shown) return base.source
+  return writeNoteMarkdown(blocksToNoteDoc(blocks, font), file.base)
 }
 
 /** A note's file name without `.md`, as the panel and the bin line show it. */
@@ -209,9 +242,15 @@ interface NoteState {
   editBase: string | null
   /** Rule 67: Restore's words before, written back byte for byte while a card shows exactly them. */
   restore: { content: string; doc: NoteDocument } | null
+  /**
+   * Goes up with everything that makes an answer still on its way out of date: the tab learns what the file
+   * holds or that it is gone, the live link tells of the note, or the note is asked for again (`reread`). The
+   * revision can't tell that: it is made from the words, so words written and taken back have the one they began with.
+   */
+  news: number
 }
 
-const freshState = (path: string): NoteState => ({ path, content: null, doc: null, revision: null, missing: false, outside: null, marked: [], editBase: null, restore: null })
+const freshState = (path: string): NoteState => ({ path, content: null, doc: null, revision: null, missing: false, outside: null, marked: [], editBase: null, restore: null, news: 0 })
 
 /** The words a card shows for one line of a note's Markdown (its markers and inline formatting taken off). */
 export function shownLine(line: string): string {
@@ -235,6 +274,8 @@ export interface NoteInfo {
 
 export const NOTE_SAVE_DELAY_MS = 500
 const RETRY_MS = 2000
+/** After this many failures in a row, about ten seconds, a note's words are still tried again but nobody waits for them. */
+export const NOTE_TRIES = 5
 
 export class NoteSync {
   private readonly notes = new Map<string, NoteState>()
@@ -246,10 +287,15 @@ export class NoteSync {
   private readonly owned = new Set<string>()
   /** S9: copies waiting for a file of their own, by card id. */
   private readonly pending = new Set<string>()
-  /** One request at a time per note: reads, saves, bins and restores, in order. */
+  /** The copies among them whose file could not be made. */
+  private readonly unmade = new Set<string>()
+  /** Notes with words on their way to the file, from the change until the file holds them. */
+  private readonly unsaved = new Set<string>()
+  /** One request at a time per note: first reads, saves, bins and restores, in order. Reading again (`reread`) only uses its answer here. */
   private readonly chains = new Map<string, Promise<void>>()
   private readonly saveTimers = new Map<string, ReturnType<typeof setTimeout>>()
-  private readonly reported = new Set<string>()
+  /** How many times in a row a note's save has failed. */
+  private readonly failures = new Map<string, number>()
   private lookTimer: ReturnType<typeof setTimeout> | null = null
   private lookReason: NoteChangeReason = 'edit'
   private disposed = false
@@ -303,16 +349,38 @@ export class NoteSync {
 
   /** The board can finish saving before a note file does. Keep those words on the canvas. */
   hasLocalChanges() {
-    return this.pending.size > 0 || (this.named.size > 0 && this.host.cards().some(card => {
-      const note = this.notes.get(card.noteFile)
-      return note && note.content !== null && !note.missing && this.markdownOf(card, note) !== note.content
-    }))
+    return this.making() || (this.named.size > 0 && this.host.cards().some((card) => !this.stuck(card.noteFile) && this.ahead(card)))
+  }
+
+  /** Words are on their way to a note's file, or a copy's file is being made. Asked at every move of the view, so it reads no card. */
+  get saving(): boolean {
+    return this.making() || [...this.unsaved].some((path) => !this.stuck(path))
+  }
+
+  /**
+   * Closing the tab now could lose words: a card has some that its file doesn't hold, a write is not settled, or a
+   * copy's file is being made. Unlike `saving`, it never gives up on a file that can't be written.
+   */
+  get unwritten(): boolean {
+    return this.making() || [...this.unsaved].some((path) => !this.notes.get(path)?.missing) || this.host.cards().some((card) => this.ahead(card))
+  }
+
+  private making(): boolean {
+    return [...this.pending].some((id) => !this.unmade.has(id))
+  }
+
+  /** The note's file can't be written for now, so nothing should wait for it. */
+  private stuck(path: string): boolean {
+    return (this.failures.get(path) ?? 0) >= NOTE_TRIES
   }
 
   /** Replace the incoming board's cached words only. Earlier local note edits must remain undoable. */
   currentWords(card: TextRecord): TextRecord {
     const note = card.noteFile && this.notes.get(card.noteFile)
-    return note && note.doc && !note.missing ? withBlocks(card, noteDocToBlocks(note.doc, card.font)) : card
+    if (!note || !note.doc || note.missing || this.pending.has(card.id)) return card
+    // Words the file can't take yet stay on the card.
+    const own = this.stuck(note.path) && this.localChange(note.path) !== null ? this.cardOf(note.path) : undefined
+    return withBlocks(card, own?.blocks ?? noteDocToBlocks(note.doc, card.font))
   }
 
   dispose() {
@@ -351,7 +419,10 @@ export class NoteSync {
 
   /** The cards whose files are being made (S9). */
   addPending(ids: readonly string[]) {
-    for (const id of ids) this.pending.add(id)
+    for (const id of ids) {
+      this.pending.add(id)
+      this.unmade.delete(id)
+    }
   }
 
   /**
@@ -373,6 +444,7 @@ export class NoteSync {
           const answer = await this.host.api.create(noteStem(card.noteFile), content, true)
           if (this.disposed) return
           if (!answer.ok) {
+            this.unmade.add(card.id)
             this.host.notify('error', `Couldn’t copy ${noteStem(noteBaseName(card.noteFile))}.md: ${noteRefusalSentence(answer, noteStem(noteBaseName(card.noteFile)))}`)
             return
           }
@@ -381,6 +453,7 @@ export class NoteSync {
           this.pending.delete(card.id)
           this.host.repoint(card.noteFile, answer.path, [card.id])
         } catch {
+          this.unmade.add(card.id)
           if (!this.disposed) this.host.notify('error', `Couldn’t copy ${noteStem(noteBaseName(card.noteFile))}.md: Yuriful can’t be reached.`)
         }
       }),
@@ -408,18 +481,25 @@ export class NoteSync {
 
   /** The note's card has words its file does not hold. */
   private differs(path: string): boolean {
-    const s = this.notes.get(path)
-    if (!s || s.content === null || s.missing || !this.host.editable()) return false
+    if (!this.host.editable()) return false
     const card = this.cardOf(path)
-    return card !== undefined && this.markdownOf(card, s) !== s.content
+    return card !== undefined && this.ahead(card)
   }
 
-  /** The Markdown a card's words write over the file as last read; Restore's words before exactly, while the card shows them. */
+  /** The card has words its note's file does not hold, whether or not they can be written now. */
+  private ahead(card: NoteCard): boolean {
+    const s = this.notes.get(card.noteFile)
+    return s !== undefined && s.content !== null && !s.missing && !this.pending.has(card.id) && this.markdownOf(card, s) !== s.content
+  }
+
+  /**
+   * The Markdown a card's words write over the file as last read; Restore's words before exactly, while the card
+   * shows them. Restore comes first: the file may show the same words and still not hold the same bytes.
+   */
   private markdownOf(card: NoteCard, s: NoteState): string {
-    const markdown = markdownOfBlocks(card.blocks, card.font, s.doc)
     const r = s.restore
-    if (r && markdown !== s.content && markdownOfBlocks(card.blocks, card.font, r.doc) === r.content) return r.content
-    return markdown
+    if (r && markdownOfBlocks(card.blocks, card.font, r.doc) === r.content) return r.content
+    return markdownOfBlocks(card.blocks, card.font, s.doc)
   }
 
   /**
@@ -475,6 +555,7 @@ export class NoteSync {
     const t = this.saveTimers.get(path)
     if (t) clearTimeout(t)
     this.saveTimers.delete(path)
+    if (this.unsaved.delete(path)) this.host.changed()
     const bin = this.host.editable() && s?.missing !== true && (reason !== 'history' || this.owned.has(path))
     if (!bin) return
     void this.chain(path, async () => {
@@ -491,6 +572,7 @@ export class NoteSync {
         return
       }
       if (!answer.binned) return
+      if (s) s.news++
       this.binned.set(path, answer.binId)
       this.owned.add(path)
       if (reason !== 'history') this.host.notify('info', `${noteBaseName(path)} moved to the bin`, true)
@@ -511,12 +593,13 @@ export class NoteSync {
     const s = this.notes.get(path) ?? freshState(path)
     this.notes.set(path, s)
     if (!answer.ok) {
-      if (answer.error === 'not-found' || answer.error === 'bad-path') s.missing = true
+      if (answer.error === 'not-found' || answer.error === 'bad-path') this.lost(s)
       else if (this.named.has(path)) setTimeout(() => void this.chain(path, () => this.read(path)), RETRY_MS)
       this.host.changed()
       return
     }
     s.missing = false
+    s.news++
     if (s.content !== null && s.revision === answer.revision) return this.host.changed()
     if (s.content !== null && (this.localChange(path) !== null || this.editing(path))) return this.mergeOutside(path, answer.content, answer.revision)
     this.take(path, answer.content, answer.revision)
@@ -546,16 +629,28 @@ export class NoteSync {
     return card.editing || markdown !== s.content ? markdown : null
   }
 
+  /** The tab learnt that the file holds `content` at `revision`. */
+  private holds(s: NoteState, content: string, revision: string) {
+    s.content = content
+    s.doc = readNoteMarkdown(content)
+    s.revision = revision
+    s.news++
+  }
+
+  /** The tab learnt that the file is not there. */
+  private lost(s: NoteState) {
+    s.missing = true
+    s.news++
+  }
+
   /** The file holds `content` at `revision`: the note's card shows that, in every history step (S1, S4, N1). */
   private take(path: string, content: string, revision: string) {
     const s = this.notes.get(path)
     if (!s) return
-    s.content = content
-    s.doc = readNoteMarkdown(content)
-    s.revision = revision
+    this.holds(s, content, revision)
     s.missing = false
     s.restore = null
-    this.show(path, s.doc)
+    this.show(path, s.doc!)
   }
 
   /**
@@ -580,7 +675,20 @@ export class NoteSync {
 
   // ---- saving (S2, S3)
 
+  private mark(path: string) {
+    if (this.unsaved.has(path)) return
+    this.unsaved.add(path)
+    this.host.changed()
+  }
+
+  /** Once the file holds the card's words, or no card has any for it, nobody waits for it any more. */
+  private settle(path: string) {
+    if (this.differs(path) || !this.unsaved.delete(path) || this.disposed) return
+    this.host.changed()
+  }
+
   private scheduleSave(path: string) {
+    this.mark(path)
     const t = this.saveTimers.get(path)
     if (t) clearTimeout(t)
     this.saveTimers.set(
@@ -593,7 +701,8 @@ export class NoteSync {
   }
 
   private queueSave(path: string) {
-    void this.chain(path, () => this.save(path))
+    if (this.differs(path)) this.mark(path)
+    void this.chain(path, () => this.save(path).finally(() => this.settle(path)))
   }
 
   private async save(path: string): Promise<void> {
@@ -612,10 +721,8 @@ export class NoteSync {
     }
     if (this.disposed) return
     if (answer.ok) {
-      this.reported.delete(path)
-      s.content = local
-      s.doc = readNoteMarkdown(local)
-      s.revision = answer.revision
+      this.failures.delete(path)
+      this.holds(s, local, answer.revision)
       s.restore = null
       // A change made since goes in the next save.
       if (this.differs(path)) this.scheduleSave(path)
@@ -624,7 +731,7 @@ export class NoteSync {
     // S3: merged with the card's words as they are now, not as they were sent (typing while the save was out stays).
     if (answer.error === 'conflict') return this.mergeOutside(path, answer.content, answer.revision)
     if (answer.error === 'not-found') {
-      s.missing = true
+      this.lost(s)
       this.endEditOf(path)
       this.host.changed()
       return
@@ -639,9 +746,12 @@ export class NoteSync {
   }
 
   private failed(path: string, why: string) {
-    if (!this.reported.has(path)) this.host.notify('error', `Couldn’t save ${noteBaseName(path)}: ${why}`)
-    this.reported.add(path)
-    if (!this.disposed) setTimeout(() => this.differs(path) && this.queueSave(path), RETRY_MS)
+    const tries = (this.failures.get(path) ?? 0) + 1
+    this.failures.set(path, tries)
+    if (this.disposed) return
+    if (tries === 1) this.host.notify('error', `Couldn’t save ${noteBaseName(path)}: ${why}`)
+    if (tries === NOTE_TRIES) this.host.changed()
+    setTimeout(() => (this.differs(path) ? this.queueSave(path) : this.settle(path)), RETRY_MS)
   }
 
   /**
@@ -654,9 +764,7 @@ export class NoteSync {
     const local = this.liveLocal(path)
     const base = s.editBase ?? s.content
     const merged = local !== null && local !== base ? mergeNoteLines(base, local, external) : null
-    s.content = external
-    s.doc = readNoteMarkdown(external)
-    s.revision = revision
+    this.holds(s, external, revision)
     s.missing = false
     s.restore = null
     // The edit's typing is now told apart from the file as this merge found it.
@@ -676,8 +784,38 @@ export class NoteSync {
 
   // ---- what the live link tells (S4 to S6)
 
+  /**
+   * Reads every note of the board again, for what the live link could not tell while it was broken, and takes
+   * what it finds as if it had been told. The read is outside the note's queue, so a slow answer never holds back
+   * a save. Its answer is used in the queue, and only if nothing has made it out of date since it asked
+   * (`NoteState.news`): words this tab wrote or was told of meanwhile are never replaced by older ones, and of
+   * several looks only the newest counts. False when a note could not be read.
+   */
+  async reread(): Promise<boolean> {
+    const read = await Promise.all([...this.named].map(async (path) => {
+      // The answer to a save already sent would make this one look out of date.
+      await this.chains.get(path)
+      const s = this.notes.get(path)
+      const news = s && ++s.news
+      const answer = await this.host.api.read(path).catch(() => null)
+      if (this.disposed || !answer || (!answer.ok && answer.error !== 'not-found' && answer.error !== 'bad-path')) return false
+      await this.chain(path, async () => {
+        if (this.notes.get(path) !== s || s?.news !== news) return
+        if (answer.ok) this.changedOutside(path, answer.content, answer.revision)
+        else this.goneOutside(path)
+      })
+      return true
+    }))
+    return read.every(Boolean)
+  }
+
   heard(message: LiveNoteMessage): { renamed?: { from: string; to: string; updatedBoards: string[] } } {
     if (this.disposed) return {}
+    // Also when it only confirms what the tab knows: an answer asked for before it is out of date.
+    for (const path of message.type === 'note-renamed' ? [message.from, message.to] : 'path' in message ? [message.path] : []) {
+      const s = this.notes.get(path)
+      if (s) s.news++
+    }
     if (message.type === 'note-changed') {
       const s = this.notes.get(message.path)
       if (!s || (s.revision === message.revision && !s.missing)) return {}
@@ -685,20 +823,23 @@ export class NoteSync {
       return {}
     }
     if (message.type === 'note-deleted' || (message.type === 'note-renamed' && message.updatedBoards === undefined)) {
-      const path = message.type === 'note-deleted' ? message.path : message.from
-      const s = this.notes.get(path)
-      if (!s || s.missing) return {}
-      s.missing = true
-      s.outside = null
-      s.editBase = null
-      this.endEditOf(path)
-      // Rule 69: the board keeps the words the cards show now as their last known words.
-      if (this.host.editable()) this.host.persist()
-      this.host.changed()
+      this.goneOutside(message.type === 'note-deleted' ? message.path : message.from)
       return {}
     }
     if (message.type === 'note-renamed') return { renamed: { from: message.from, to: message.to, updatedBoards: message.updatedBoards ?? [] } }
     return {}
+  }
+
+  private goneOutside(path: string) {
+    const s = this.notes.get(path)
+    if (!s || s.missing) return
+    this.lost(s)
+    s.outside = null
+    s.editBase = null
+    this.endEditOf(path)
+    // Rule 69: the board keeps the words the cards show now as their last known words.
+    if (this.host.editable()) this.host.persist()
+    this.host.changed()
   }
 
   private changedOutside(path: string, content: string, revision: string) {
@@ -726,11 +867,7 @@ export class NoteSync {
     for (const s of this.notes.values()) {
       if (s.content === null || s.missing) continue
       const content = rewriteWikiMarkdown(s.content, changes)
-      if (content !== s.content) {
-        s.content = content
-        s.doc = readNoteMarkdown(content)
-        s.revision = textRevision(content)
-      }
+      if (content !== s.content) this.holds(s, content, textRevision(content))
       if (s.editBase !== null) s.editBase = rewriteWikiMarkdown(s.editBase, changes)
     }
   }
@@ -745,6 +882,7 @@ export class NoteSync {
     if (this.owned.delete(from)) this.owned.add(to)
     const had = this.named.delete(from)
     if (had) this.named.add(to)
+    if (this.unsaved.delete(from)) this.scheduleSave(to)
     // N5: a note renamed before its first read answered is read at its new name (the old one is gone).
     if (had && this.unread(to)) void this.chain(to, () => this.read(to))
     return had

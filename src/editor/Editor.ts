@@ -82,8 +82,9 @@ import { fitImageScale, fitViewport, revealViewport, screenToScene, zoomAround }
 import type { ClearPart, Point, Rect, Size } from '../model/viewport.ts'
 import { pastedImageName } from '../model/vaultNames.ts'
 import { Autosaver } from '../persistence/autosave.ts'
+import type { AutosaverOptions } from '../persistence/autosave.ts'
 import { SETTLE_ON_LEAVE, settleFocusedField } from './settleOnLeave.ts'
-import { ABSENT, BoardConflictError } from '../persistence/boardStore.ts'
+import { ABSENT, ALREADY_DECIDED, BoardConflictError, VaultUnreachableError } from '../persistence/boardStore.ts'
 import type { BoardStore, LoadedBoard } from '../persistence/boardStore.ts'
 import { describeLoadFailure, hydrateBoard } from '../persistence/hydrate.ts'
 import type { BoardOpening, CopyOffer } from '../persistence/firstCopy.ts'
@@ -103,6 +104,10 @@ import { DomScene } from './domScene.ts'
 import { EdgePan } from './edgePan.ts'
 import { PreviewCapture } from './previewCapture.ts'
 import { canvasToWebpBlob, decodeRegionImages, drawItemLabels, frameBitmapSize, regionBitmapSize, renderFrameToCanvas, renderSceneRegionToCanvas } from './renderFrameBitmap.ts'
+import { createPhoneBoard } from './phoneBoard.ts'
+import { noteOnComputer } from './noteOnComputer.ts'
+import { onlyDecided } from './onlyDecided.ts'
+import { ViewerSaver } from './viewerSaver.ts'
 import { LabelOverlay, boxOf, sceneCorners } from './labelOverlay.ts'
 import { pictureRegion } from '../persistence/liveClient.ts'
 import type { LivePicture, LiveView, RegionItem } from '../persistence/liveClient.ts'
@@ -177,12 +182,12 @@ import { NoteSync, blocksOfText, contentOfBlocks, markdownOfBlocks, noteBaseName
 import type { NoteCard } from './noteSync.ts'
 import { NoteBadgeOverlay } from './noteBadges.ts'
 import { extraNoteCards, noteDocToBlocks, readNoteMarkdown, sanitizeNoteName, suggestNoteName } from '../model/notes/index.ts'
-import { foldCase } from '../model/vaultNames.ts'
+import { foldCase, imageFileName } from '../model/vaultNames.ts'
 import { followWikiCard, followWikiLinks, frameRenames, noteRename, wikiBoard, type WikiBoard } from '../model/wikiIndex.ts'
 import type { WikiRename, WikiTarget } from '../model/wikiLinks.ts'
 import { wikiTargetAt } from './wikiHit.ts'
 import type { BoardState } from '../model/ops.ts'
-import type { LiveBoardMessage, LiveNoteMessage, NoteListAnswer } from '../persistence/vaultApi.ts'
+import type { LiveBoardMessage, LiveNoteMessage, NoteListAnswer, ProposalOutcomeEntry } from '../persistence/vaultApi.ts'
 import { NOTHING_DECIDED, NO_PROPOSALS, PendingProposals } from './pendingProposals.ts'
 import type { AcceptPlan, Decided, PendingProposal } from './pendingProposals.ts'
 import { framesAfter, PendingLayer, rowBox } from './pendingLayer.ts'
@@ -577,7 +582,26 @@ export interface EditorOptions {
    * words that say where a save goes. Absent with the browser's own store.
    */
   place?: string
+  /**
+   * Viewer mode, for the phone view ("Phone view" in docs/expected-behavior.md): the board is drawn and
+   * followed, and nobody can change it. The canvas takes no input, nothing is written by opening, looking or
+   * leaving, and the one save there is belongs to an accepted proposal. Absent: the editor.
+   */
+  viewer?: true
 }
+
+/** What the phone view says when an accepted proposal is not, or not surely, in the folder (D3). */
+export const NOT_REACHED = 'Can’t reach the computer, so this may not be saved. Try again when it’s back.'
+export const CHANGED_MEANWHILE = 'The board changed meanwhile, so nothing was saved. Look again.'
+
+/** Stands for a newer board nobody told of: the folder is asked whether there is one. */
+const UNTOLD: LiveBoardMessage = { type: 'board-changed', boardId: '', boardFile: '' }
+
+/** A phone's Accept that did nothing at all, and why. */
+const refused = (why: string): Decided => ({ applied: [], notApplied: [{ n: 0, why }] })
+
+/** Viewer mode names a frame over its corner only once it is this wide on the screen, in CSS pixels. */
+const VIEWER_LABELS_FROM = 200
 
 /**
  * Test support, in development builds only: the browser and unit tests written before paper set this
@@ -704,6 +728,8 @@ export class Editor {
   private readonly history = new History<Scene>(EMPTY_SCENE, { equals: sceneEqual })
   private readonly feedback: FeedbackLayer
   private readonly autosaver: Autosaver
+  /** Viewer mode's saver (the same one as `autosaver`); null in the editor. Everything viewer mode does differently asks this. */
+  private readonly viewer: ViewerSaver | null
   /** Rule L7: the frame pictures drawn after each save, on a store that keeps them (a vault). */
   private readonly previews: PreviewCapture | null
   private readonly listeners = new Set<() => void>()
@@ -973,7 +999,7 @@ export class Editor {
       notePicker: null,
     }
 
-    this.autosaver = new Autosaver({
+    const saving: AutosaverOptions = {
       store,
       // The board with the codes this session knows laid on it (rules L2, L3); the save gives the rest.
       getDoc: () => stampItemCodes(this.getDoc(), this.codes),
@@ -994,9 +1020,11 @@ export class Editor {
         if (save.kind === 'dirty') this.dropOffer()
         if (failedNow) this.notify('error', `Couldn’t save to ${this.place ?? 'this device'}: ${save.message}`)
       },
-    })
+    }
+    this.viewer = options.viewer ? new ViewerSaver(saving) : null
+    this.autosaver = this.viewer ?? new Autosaver(saving)
 
-    this.previews = store.saveFramePreview ? this.createPreviewCapture(store.saveFramePreview.bind(store)) : null
+    this.previews = store.saveFramePreview && !this.viewer ? this.createPreviewCapture(store.saveFramePreview.bind(store)) : null
     // Rule L10: placed at each render of the canvas (`after:render`), in the same frame.
     this.labels = new LabelOverlay(host)
     this.noteBadges = new NoteBadgeOverlay(host, (id, kind) => this.pickNoteBadge(id, kind))
@@ -1007,7 +1035,8 @@ export class Editor {
     this.canvas.drawWires = (ctx) => this.renderWires(ctx)
     this.canvas.drawWireOverlay = (ctx) => this.renderWireOverlay(ctx)
     this.bindCanvasEvents()
-    this.bindDomEvents()
+    if (this.viewer) this.bindViewer()
+    else this.bindDomEvents()
     // Whatever adds an item (a load, a paste, an undo), its selection box is drawn in the theme's accent.
     this.canvas.on('object:added', ({ target }) => this.paintSelectionStyle(target))
     this.cleanups.push(canvasPrefs.subscribe(() => {
@@ -1050,9 +1079,9 @@ export class Editor {
     return this.state.ready && !this.disposed
   }
 
-  /** Hydrated and not read-only: the only state in which the board may change. */
+  /** Hydrated and not read-only: the only state in which the board may change. In viewer mode, only while a proposal is applied. */
   private get editable(): boolean {
-    return this.live && !boardLocked(this.state)
+    return this.live && !boardLocked(this.state) && (!this.viewer || this.deciding === 'applying')
   }
 
   /** A pointer gesture is in progress or being settled: commands and shortcuts wait. */
@@ -1141,7 +1170,7 @@ export class Editor {
         break
       case 'restored': {
         let token = outcome.token
-        if (outcome.needsWireFence) {
+        if (outcome.needsWireFence && !this.viewer) {
           // Atomically promote a pre-fence wired v2/v3 row to database/wire version 4 before
           // exposing the editable canvas, so an older v3-capped build at the same origin cannot
           // strip wires before the user's next save. Never mutates or loses data on failure.
@@ -1159,7 +1188,7 @@ export class Editor {
         this.autosaver.markLoaded(token, outcome.doc) // what `token` holds: the board the first entry starts from
         // Only after a complete, successful restore: drop bytes the stored board never referenced.
         // The store re-checks the token, so a prune that arrives after the board changed does nothing.
-        void this.store.pruneAssets(referencedAssetIds(outcome.doc.objects), token).catch(() => {
+        if (!this.viewer) void this.store.pruneAssets(referencedAssetIds(outcome.doc.objects), token).catch(() => {
           /* cleanup only; unreferenced bytes are harmless */
         })
         break
@@ -1181,7 +1210,7 @@ export class Editor {
     this.syncState()
     this.splitNoteCards()
     this.notes?.opened()
-    this.pending?.ask() // T30: once the board has loaded
+    void this.pending?.ask() // T30: once the board has loaded
     if (outcome.kind === 'restored' && outcome.outdatedPictures && this.editable) {
       const { doc, token } = outcome
       const objects = () => doc.objects.map((rec) => (rec.type === 'text' ? this.notes?.currentWords(rec) ?? rec : rec))
@@ -3338,6 +3367,30 @@ export class Editor {
     }
   }
 
+  /** The canvas is as large as the element that holds it. */
+  private followSize() {
+    const ro = new ResizeObserver(() => {
+      const { width, height } = this.host.getBoundingClientRect()
+      const size = { width: Math.floor(width), height: Math.floor(height) }
+      if (size.width <= 0 || size.height <= 0) return
+      if (size.width === this.canvas.getWidth() && size.height === this.canvas.getHeight()) return
+      this.canvas.setDimensions(size)
+      this.jumpReturn = null
+      this.setState({ canvasSize: size, jumpReturns: false })
+      this.canvas.requestRenderAll()
+    })
+    ro.observe(this.host)
+    this.cleanups.push(() => ro.disconnect())
+  }
+
+  /** Viewer mode: Fabric's own listeners go and the editor adds none, so no mouse, touch, key, drop or paste reaches the board. */
+  private bindViewer() {
+    this.canvas.removeListeners()
+    this.canvas.wrapperEl.style.pointerEvents = 'none'
+    this.canvas.labelsFrom = VIEWER_LABELS_FROM
+    this.followSize()
+  }
+
   private bindDomEvents() {
     const wrapper = this.canvas.wrapperEl
     const listen = <K extends keyof HTMLElementEventMap>(
@@ -3569,18 +3622,7 @@ export class Editor {
     document.addEventListener('scroll', keepStill, { capture: true })
     this.cleanups.push(() => document.removeEventListener('scroll', keepStill, { capture: true }))
 
-    const ro = new ResizeObserver(() => {
-      const { width, height } = this.host.getBoundingClientRect()
-      const size = { width: Math.floor(width), height: Math.floor(height) }
-      if (size.width <= 0 || size.height <= 0) return
-      if (size.width === this.canvas.getWidth() && size.height === this.canvas.getHeight()) return
-      this.canvas.setDimensions(size)
-      this.jumpReturn = null
-      this.setState({ canvasSize: size, jumpReturns: false })
-      this.canvas.requestRenderAll()
-    })
-    ro.observe(this.host)
-    this.cleanups.push(() => ro.disconnect())
+    this.followSize()
 
     const onKeyDown = (e: KeyboardEvent) => {
       this.updateSnapModifier(e)
@@ -3619,7 +3661,7 @@ export class Editor {
     }
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       settleFocusedField() // rule L2: before deciding whether anything is unsaved
-      if (this.autosaver.hasUnsavedChanges) {
+      if (this.autosaver.hasUnsavedChanges || this.losingNotes()) {
         e.preventDefault()
         e.returnValue = ''
       }
@@ -6374,7 +6416,7 @@ export class Editor {
     this.feedback.edgePan.replay()
     this.canvas.requestRenderAll()
     this.setState({ viewport: vp, jumpReturns: this.jumpReturn !== null })
-    if (!changed || !persist || !this.state.ready) return
+    if (!changed || !persist || !this.state.ready || this.viewer) return
     // Rules V1 to V6: a store that keeps the view outside the board (a vault) remembers it at once,
     // and the view is not a change to save; a read-only tab remembers none. Without one (the
     // browser's own store), the view is part of the board and is saved like any change (rule V7).
@@ -6596,16 +6638,28 @@ export class Editor {
     }
   }
 
+  /** A note's words are on their way to its file. The board can be saved before they are there. */
+  private savingNotes(): boolean {
+    return !this.viewer && this.notes?.saving === true
+  }
+
+  /** Closing the tab could lose a note's words, also those of a note nobody waits for any more. A read-only board writes none. */
+  private losingNotes(): boolean {
+    return !this.viewer && this.state.readOnly === null && this.notes?.unwritten === true
+  }
+
   private isLiveBusy(): boolean {
     const field = document.activeElement
     return !this.live || this.state.readOnly !== null || this.state.copyOffer?.copying === true ||
-      this.autosaver.hasUnsavedChanges || this.state.gesturing || this.state.editingText || this.state.cropping ||
+      this.autosaver.hasUnsavedChanges || this.savingNotes() || this.deciding !== null || this.state.gesturing || this.state.editingText || this.state.cropping ||
       (field instanceof HTMLInputElement && field.hasAttribute(SETTLE_ON_LEAVE))
   }
 
   /** True when `message` directly advances this tab's current revision without skipping any intermediate write. */
   private matchesCurrentBase(targetRev: string, base?: string): boolean {
     const start = this.store.currentRev?.()
+    // A viewer has nothing of its own to protect: it takes any newer board, also after missing one.
+    if (this.viewer) return this.viewer.revision !== targetRev
     if (start === undefined) return true
     if (start === null || start === targetRev) return false
     return base === undefined || base === start
@@ -6614,6 +6668,7 @@ export class Editor {
   private flushDeferredExternal(): void {
     if (this.disposed || this.externalSync || !this.deferredExternal || this.isLiveBusy()) return
     const next = this.deferredExternal
+    if (next === UNTOLD) return void this.lookForNewerBoard()
     this.deferredExternal = null
     this.pendingExternal = next
     this.externalSync = this.syncExternalBoards()
@@ -6633,6 +6688,25 @@ export class Editor {
     if (!this.externalSync) this.externalSync = this.syncExternalBoards()
   }
 
+  /**
+   * The live link is back after a break. A newer board in the folder is taken as if it had been told of, and then
+   * what changed in its notes: their words are saved with the board, so that must be the newest by then.
+   * False when it is not known whether something was missed: a read failed, or the tab is being edited. Until then
+   * the board can be edited. A save of it is taken if nothing was missed, and otherwise refused with the reason.
+   */
+  async lookForNewerBoard(): Promise<boolean> {
+    if (this.viewer) return true
+    while (this.externalSync) await this.externalSync
+    if (this.disposed || this.state.readOnly !== null) return true
+    if (!this.live) return false
+    this.caughtUp = false
+    this.deferredExternal = null
+    this.pendingExternal = UNTOLD
+    await (this.externalSync = this.syncExternalBoards())
+    if (this.disposed || this.state.readOnly !== null) return true
+    return this.caughtUp && this.rereadNotes()
+  }
+
   private async syncExternalBoards() {
     try {
       while (this.pendingExternal) {
@@ -6648,25 +6722,42 @@ export class Editor {
   }
 
   private async takeExternalBoard(message: LiveBoardMessage) {
-    if (!message.rev) return
+    /** Nothing told of a newer board. It is asked for, and most often there is none, so the board is not locked meanwhile. */
+    const untold = message === UNTOLD && !this.viewer
     const before = this.state.save
     const version = this.directEditsVersion
     // Even a save that started and finished during the read invalidates that read.
-    const current = () => this.state.save === before && !this.isLiveBusy() && this.autosaver.canAdopt && !this.notes?.hasLocalChanges()
-    if (!current()) {
-      // Retain the update when the tab is only transiently busy (e.g. title focused, drag/crop) so
-      // cancelling or blurring without saving still adopts the live revision instead of leaving a stale base.
-      if (!this.autosaver.hasUnsavedChanges && !this.notes?.hasLocalChanges() && this.matchesCurrentBase(message.rev, message.base)) {
+    const ownWords = () => !this.viewer && this.notes?.hasLocalChanges()
+    const current = () => this.state.save === before && !this.isLiveBusy() && this.autosaver.canAdopt && !ownWords()
+    // Retain the update when the tab is only transiently busy (e.g. title focused, drag/crop, a note being written) so
+    // cancelling or blurring without saving still adopts the live revision instead of leaving a stale base.
+    const later = () => {
+      if (this.isLiveBusy() && !this.autosaver.hasUnsavedChanges && (untold || (message.rev && this.matchesCurrentBase(message.rev, message.base)))) {
         this.deferredExternal = message
       }
-      return
     }
-    if (!this.matchesCurrentBase(message.rev, message.base)) return
-    if (!this.state.syncingExternal) this.setState({ syncingExternal: true })
+    if (!current()) return later()
+    if (message.rev && !this.matchesCurrentBase(message.rev, message.base)) return
+    if (!this.state.syncingExternal && !untold) this.setState({ syncingExternal: true })
     let prepared = false
     let decodeFailed = false
+    // A viewer keeps the board it shows and asks again later (`catchUp`); it has no save to turn off.
+    const failed = () => {
+      if (current() && !this.viewer) this.enterReadOnly('This board was updated, but its new files could not be loaded. Reload to see the latest version.', true)
+    }
     const prepare = async (board: LoadedBoard) => {
       if (!current()) return false
+      if (this.viewer && board.token.kind === 'rev' && !this.matchesCurrentBase(board.token.rev)) {
+        this.caughtUp = true
+        return false
+      }
+      if (untold) {
+        if (board.token.kind === 'rev' && board.token.rev === this.store.currentRev?.()) {
+          this.caughtUp = true
+          return false
+        }
+        this.setState({ syncingExternal: true })
+      }
       const outcome = await this.hydrateForEditing(board)
       if (outcome.kind !== 'restored') {
         decodeFailed = true
@@ -6677,26 +6768,24 @@ export class Editor {
     }
     let loaded: LoadedBoard | null
     try {
-      loaded = (await this.store.reloadExternal?.(message.boardFile, prepare, message.rev)) ?? null
-    } catch {
-      if (current()) {
-        this.enterReadOnly('This board was updated, but its new files could not be loaded. Reload to see the latest version.', true)
-      }
-      return
+      loaded = (await this.store.reloadExternal?.(message.boardFile || undefined, prepare, message.rev)) ?? null
+    } catch (e) {
+      if (untold && e instanceof VaultUnreachableError) return // asked again
+      return failed()
     }
-    if (decodeFailed) {
-      if (current()) {
-        this.enterReadOnly('This board was updated, but its new files could not be loaded. Reload to see the latest version.', true)
-      }
-      return
-    }
+    if (decodeFailed) return failed()
     if (!loaded || (!prepared && !(await prepare(loaded))) || !current()) {
-      if (decodeFailed && current()) {
-        this.enterReadOnly('This board was updated, but its new files could not be loaded. Reload to see the latest version.', true)
-      }
+      if (decodeFailed) failed()
+      else if (untold) later()
       return
     }
+    this.showExternal(loaded, version)
+  }
+
+  /** Shows a newer board from the folder: the view stays where it is. `version`: `directEditsVersion` as the read began. */
+  private showExternal(loaded: Pick<LoadedBoard, 'doc' | 'token' | 'agentBoard' | 'directEdits'>, version: number) {
     if (!this.autosaver.adopt(loaded.doc, loaded.token)) return
+    this.caughtUp = true
     this.rememberCodes(loaded.doc)
     const notes = this.notes
     const objects = loaded.doc.objects.map(rec => notes && rec.type === 'text' ? notes.currentWords(rec) : rec)
@@ -6722,7 +6811,7 @@ export class Editor {
     const visibleIds = this.liveItems()
       .filter(({ box }) => box.right >= view.left && box.left <= view.right && box.bottom >= view.top && box.top <= view.bottom)
       .map(({ id }) => id)
-    return { selectedIds: this.selectedIds(), visibleIds, viewport: { ...this.getViewport() }, canvasSize: { ...this.state.canvasSize }, busy: this.isLiveBusy() || this.state.syncingExternal }
+    return { selectedIds: this.selectedIds(), visibleIds, viewport: { ...this.getViewport() }, canvasSize: { ...this.state.canvasSize }, busy: this.isLiveBusy() || this.state.syncingExternal, ...(this.state.readOnly !== null && { readOnly: true }) }
   }
 
   /**
@@ -6769,7 +6858,7 @@ export class Editor {
     return new NoteSync({
       api,
       boardFile: () => this.store.boardFile?.() ?? null,
-      editable: () => this.editable,
+      editable: () => this.editable && !this.viewer, // a viewer reads the notes and writes none
       cards: () => this.noteCards(),
       showBlocks: (id, blocks) => {
         const obj = this.objectById(id)
@@ -6843,6 +6932,7 @@ export class Editor {
 
   /** A22, T33, T34: a decision can be made: the board has loaded, can be edited, and no gesture or crop is open. */
   private canDecide(): boolean {
+    if (this.viewer) return this.live && !boardLocked(this.state) && this.deciding === null
     return this.editable && !this.busy && this.crop === null
   }
 
@@ -6854,6 +6944,10 @@ export class Editor {
    */
   async acceptProposal(id: string, rows?: readonly number[], shown?: ProposalVersion): Promise<Decided> {
     const pending = this.pending
+    if (this.viewer) {
+      const known = await this.beforeAccepting(id)
+      if (known) return known
+    }
     if (!pending || !this.canDecide()) return NOTHING_DECIDED
     await pending.settled(id) // T39, T42: the pictures and notes it needs
     if (this.disposed || !this.canDecide()) return NOTHING_DECIDED
@@ -6867,17 +6961,29 @@ export class Editor {
     const plan = pending.planAccept(id, rows, base, shown ? () => shown.ids[next++] ?? newId() : newId)
     if (shown && JSON.stringify(plan) !== JSON.stringify(shown.plan)) return NOTHING_DECIDED
     const result = plan.result
+    if (!result && this.viewer && plan.notApplied.length === 0) return refused(ALREADY_DECIDED)
     if (!result) return { applied: [], notApplied: plan.notApplied }
+    const blocked = this.viewer && noteOnComputer(base, result.board)
+    if (blocked) return { applied: [], notApplied: result.applied.map((n) => ({ n, why: blocked })) }
     const { frames, objects, wires } = result.board
+    const scene = this.history.current
+    if (this.viewer) this.deciding = 'applying'
     this.applyRecords({ frames, objects, ...(wires && { wires }) })
     this.deleting = plan.deleting // A24: a note whose last card goes is binned with the Undo line (T7)
     try {
       this.commit()
     } finally {
       this.deleting = false
+      if (this.viewer) this.deciding = 'saving'
     }
     const made = new Map(result.made.map((m) => [m.n, m.id]))
-    pending.decided(id, result.applied.map((n) => ({ n, state: 'accepted' as const, ...(made.has(n) && { made: made.get(n)! }) })))
+    const outcomes = result.applied.map((n) => ({ n, state: 'accepted' as const, ...(made.has(n) && { made: made.get(n)! }) }))
+    if (this.viewer) {
+      // D3 of the phone view: the folder takes the board and the decision together, or neither.
+      const why = await this.saveAccepted(this.viewer, id, outcomes, scene, base, result.board)
+      if (why !== null) return { applied: [], notApplied: outcomes.map(({ n }) => ({ n, why })) }
+      pending.taken(id, outcomes)
+    } else pending.decided(id, outcomes)
     return { applied: result.applied, notApplied: plan.notApplied }
   }
 
@@ -6888,6 +6994,156 @@ export class Editor {
     const plan = pending.planReject(id, rows)
     pending.decided(id, plan.applied.map((n) => ({ n, state: 'rejected' as const })))
     return plan
+  }
+
+  // ---- viewer mode ("Phone view" in docs/expected-behavior.md) ---------------------------------------
+
+  /** While a proposal is accepted in viewer mode: being put on the board, then waiting for the folder. Always null in the editor. */
+  private deciding: 'applying' | 'saving' | null = null
+  /** The one proposal whose marks are drawn in viewer mode. */
+  private decision: string | null = null
+  /** The last look at the folder ended with its newest board on screen. */
+  private caughtUp = false
+  /** A proposal whose Accept was never answered: the folder may have it. */
+  private unanswered: string | null = null
+  /** The next look at the folder reads the whole board, since what the store knows of it may be behind. */
+  private rereading = false
+  private phoneDoc: { board: BoardState; doc: BoardDoc } | null = null
+
+  /** The board as the phone view reads it. Moving its view is never saved. */
+  readonly phone = createPhoneBoard({
+    view: () => this.getViewport(),
+    setView: (view) => this.setViewport(view, false),
+    size: () => this.state.canvasSize,
+    drawn: () =>
+      this.canvas.getObjects().flatMap((obj) => {
+        const id = idOf(obj)
+        const picture = captionOf(obj)
+        return id === undefined || this.text.isBlank(obj) ? [] : [{ id, frame: isFrame(obj), corners: sceneCorners(obj), ...(picture !== undefined && { captionOf: picture }) }]
+      }),
+    frames: () => this.state.frameDestinations,
+    doc: () => {
+      const board = this.versionBoard()
+      if (this.phoneDoc?.board !== board) this.phoneDoc = { board, doc: { version: DOC_VERSION, ...board, viewport: DEFAULT_VIEWPORT } }
+      return this.phoneDoc.doc
+    },
+    assetFile: (assetId) => {
+      const asset = this.assets.bytes(assetId)
+      return asset ? imageFileName(asset) : null
+    },
+  })
+
+  /** Draws the marks of this proposal alone, or none. */
+  showDecision(id: string | null) {
+    if (this.decision === id) return
+    this.decision = id
+    this.renderPending()
+  }
+
+  /** The box, in scene units, round everything the open rows of a proposal would change; null when none of it shows. */
+  decisionBox(id: string): Rect | null {
+    const p = this.pendingProposals().find((x) => x.proposal.id === id)
+    if (!p) return null
+    const scene = { boxOf: this.pendingBoxOf(), vpt: this.canvas.viewportTransform }
+    const frames = framesAfter(p)
+    const corners = p.rows.flatMap((row) => {
+      const item = p.proposal.items.find((i) => i.n === row.n)
+      const box = item && rowBox(item, row, scene, frames)
+      return box ? [{ x: box.left, y: box.top }, { x: box.right, y: box.bottom }] : []
+    })
+    return corners.length === 0 ? null : boxOf(corners)
+  }
+
+  /** D4: why accepting it is left to the computer, or null: worked out from the board it would give. */
+  acceptBlocked(id: string): string | null {
+    const before = this.versionBoard()
+    const after = this.pending?.planAccept(id, undefined, before, newId).result
+    return after ? noteOnComputer(before, after.board) : null
+  }
+
+  /** Rejections made here that Yuriful has not taken yet; they are sent again whenever its proposals are asked for. */
+  decisionsUnsent(): boolean {
+    return this.pending?.unsent() ?? false
+  }
+
+  /**
+   * Viewer mode: looks at the folder and shows its newest board, for what no message told of. True when that
+   * board is on screen now; false leaves the one there was, to be tried again.
+   */
+  async catchUp(): Promise<boolean> {
+    if (!this.viewer || !this.live) return false
+    while (this.externalSync) await this.externalSync
+    if (this.deciding) return false
+    this.caughtUp = false
+    if (this.rereading) return this.readWhole()
+    this.pendingExternal = UNTOLD
+    await (this.externalSync = this.syncExternalBoards())
+    return this.caughtUp
+  }
+
+  /** Reads the board's note files again, for what changed while nothing was heard: the phone slept, or the live link was broken. False when one could not be read. */
+  async rereadNotes(): Promise<boolean> {
+    if (!this.notes) return true
+    const known = await this.notes.reread()
+    if (!this.disposed) for (const { noteFile } of this.noteCards()) this.pending?.noteChanged(noteFile)
+    return known
+  }
+
+  /** Opens the board again in place, with what waits on it: after a save whose answer never came, or one refused for a board not on screen. */
+  private async readWhole(): Promise<boolean> {
+    const version = this.directEditsVersion
+    const outcome = await this.hydrateForEditing()
+    if (this.disposed || outcome.kind !== 'restored') return false
+    this.rereading = false
+    this.showExternal({ ...outcome, agentBoard: this.state.agentBoard, directEdits: this.state.directEdits }, version)
+    await this.pending?.ask()
+    return this.caughtUp
+  }
+
+  /** What is known before an Accept in viewer mode begins; null to go on with it. */
+  private async beforeAccepting(id: string): Promise<Decided | null> {
+    if (this.rereading && !(await this.catchUp())) return refused(NOT_REACHED)
+    while (this.externalSync) await this.externalSync
+    if (this.unanswered !== id || this.pendingProposals().some((p) => p.proposal.id === id)) return null
+    // Its Accept was never answered, and it no longer waits: the folder says what became of it.
+    const file = this.store.boardFile?.()
+    const listed = file ? await this.store.proposals?.list(file, 'all').catch(() => null) : null
+    const items = listed?.ok ? listed.proposals.find((p) => p.id === id)?.items : undefined
+    if (!items) return refused(NOT_REACHED)
+    const applied = items.flatMap((i) => (i.outcome?.state === 'accepted' ? [i.n] : []))
+    return applied.length > 0 ? { applied, notApplied: [] } : null
+  }
+
+  /**
+   * D3: saves the board an accepted proposal just made and the decision with it, and resolves to null only once
+   * the folder has both. Otherwise the board goes back to `scene`, as it was, and the sentence says why.
+   */
+  private async saveAccepted(viewer: ViewerSaver, id: string, outcomes: ProposalOutcomeEntry[], scene: Scene, before: BoardState, after: BoardState): Promise<string | null> {
+    this.unanswered = null
+    const saved = await viewer.saveDecision((stored, shown) => onlyDecided(stored, before, after, shown), { proposal: id, outcomes })
+    this.deciding = null
+    if (this.disposed) return NOT_REACHED
+    if (saved.kind === 'saved') {
+      this.setState({ save: saved }) // also lets in a live change that waited for this
+      return null
+    }
+    this.applyRecords(scene)
+    this.history.reset(scene)
+    this.syncState()
+    const decided = saved.kind === 'error' && saved.message === ALREADY_DECIDED
+    if (decided || saved.kind === 'unavailable') {
+      // The store can't read past an earlier save whose answer was lost. Reading the whole board can.
+      if (!(await this.catchUp())) {
+        this.rereading = true
+        await this.catchUp()
+      }
+      if (decided) await this.pending?.ask()
+      return decided ? ALREADY_DECIDED : CHANGED_MEANWHILE
+    }
+    if (saved.kind === 'error' && !saved.unreachable) return saved.message
+    this.unanswered = id
+    this.rereading = true
+    return NOT_REACHED
   }
 
   /** T38: whether the layer is shown. */
@@ -6980,7 +7236,7 @@ export class Editor {
       boardFile: () => this.store.boardFile?.() ?? null,
       ready: () => this.live,
       // T32: a gesture unsettled, a text being edited or a crop open; panning and zooming are not such a moment.
-      quiet: () => this.gesture === null && this.crop === null && this.text.editedTarget() === null,
+      quiet: () => this.gesture === null && this.crop === null && this.text.editedTarget() === null && this.deciding === null,
       board: () => this.proposalBoard(),
       sizer: {
         textHeight: (rec) => this.scene.measureRecord(rec).height,
@@ -7017,7 +7273,7 @@ export class Editor {
     if (!this.pendingLayer || this.disposed) return
     const on = this.pendingOn && this.live
     this.pendingLayer.render(on, {
-      proposals: this.pendingProposals(),
+      proposals: this.viewer ? this.pendingProposals().filter((p) => p.proposal.id === this.decision) : this.pendingProposals(),
       boxOf: on ? this.pendingBoxOf() : () => null,
       imageSrc: (assetId) => this.assets.get(assetId)?.src || null,
       vpt: this.canvas.viewportTransform,
@@ -7125,7 +7381,7 @@ export class Editor {
   }
 
   private renderNoteBadges() {
-    const notes = this.notes
+    const notes = this.viewer ? null : this.notes // each is a button that starts an edit
     const items = notes && this.live
       ? this.canvas.getObjects().flatMap((obj) => {
           const td = this.text.isText(obj) ? textDataOf(obj) : undefined

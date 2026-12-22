@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createEmptyDoc } from '../model/doc.ts'
 import type { ObjectRecord, StoredAsset } from '../model/types.ts'
+import { BoardConflictError } from '../persistence/boardStore.ts'
 import type { BoardStore, LoadedBoard } from '../persistence/boardStore.ts'
 import { Editor } from './Editor.ts'
 import { SETTLE_ON_LEAVE } from './settleOnLeave.ts'
@@ -212,6 +213,22 @@ it('fails closed on decode failure, locks edits while an external update loads, 
   expect(reload).toHaveBeenLastCalledWith('New.board.jsonl', expect.any(Function), 'agent-direct')
   expect(ed2.getState().title).toBe('agent-direct')
   ed2.dispose()
+})
+
+it('saves the next edit over a change it took, and says when it has stopped saving', async () => {
+  reload.mockResolvedValueOnce(board('New', [text('keep'), text('credit')]))
+  editor.externalBoardChanged(change)
+  await settle()
+  editor.setTitle('Mine')
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(save).toHaveBeenCalledOnce()
+  expect(save.mock.calls[0]![1]).toEqual({ kind: 'rev', rev: 'New' })
+  expect(save.mock.calls[0]![0].objects.map(o => o.id)).toEqual(['keep', 'credit'])
+  expect(editor.liveView()).not.toHaveProperty('readOnly')
+  save.mockRejectedValueOnce(new BoardConflictError())
+  editor.setTitle('Again')
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(editor.liveView()).toMatchObject({ busy: true, readOnly: true })
 })
 
 it('synchronizes toggles while editing and clears the busy flag after a refusal', async () => {

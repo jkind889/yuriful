@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net'
 import { WebSocket } from 'ws'
 import { expect, it } from 'vitest'
 import { createHash } from 'node:crypto'
-import { inlineScriptSources, macAccess, macEditor } from './macEditor.ts'
+import { deviceAccess, inlineScriptSources, macEditor } from './macEditor.ts'
 import { readPreviewIndex } from './previews.ts'
 import { PREVIEW_DRAWING, PREVIEW_DRAWING_HEADER } from '../src/persistence/vaultApi.ts'
 import { sendHttp, startProposalServer } from './proposals.testkit.ts'
@@ -22,20 +22,21 @@ it('pins each named Mac to its device ID at startup', () => {
   const first = { DNSName: 'first.example.ts.net.', ID: 'a', UserID: 7, OS: 'macOS', TailscaleIPs: [ip, 'fd7a::1'] }
   const second = { ...first, DNSName: 'second.example.ts.net.', ID: 'b', TailscaleIPs: ['100.64.1.3'] }
   const names = ['first.example.ts.net', 'second.example.ts.net']
-  expect(() => macAccess(7, names, [first])).toThrow('second')
-  const select = macAccess(7, names, [first, second])
-  expect(macAccess(7, names.slice(0, 1), [first, second])([first, second])).toEqual(new Set(first.TailscaleIPs))
+  const editors = (ips: string[]) => new Map(ips.map(addr => [addr, 'editor']))
+  expect(() => deviceAccess(7, names, [first])).toThrow('second')
+  const { select } = deviceAccess(7, names, [first, second])
+  expect(deviceAccess(7, names.slice(0, 1), [first, second]).select([first, second])).toEqual(editors(first.TailscaleIPs))
   expect(select([]).size).toBe(0)
-  expect(select([first])).toEqual(new Set(first.TailscaleIPs))
+  expect(select([first])).toEqual(editors(first.TailscaleIPs))
   expect(select([first, second]).size).toBe(3)
   for (const change of [{ UserID: 8 }, { ID: 'c' }, { DNSName: 'third.example.ts.net.' }, { OS: 'iOS' }, { Expired: true }, { ShareeNode: true }]) {
     expect(select([{ ...first, ...change }]).size).toBe(0)
   }
-  expect(select([second])).toEqual(new Set(second.TailscaleIPs))
+  expect(select([second])).toEqual(editors(second.TailscaleIPs))
 })
 
 async function start(folder: string, served = files) {
-  const server = macEditor(folder, { host, login, allows: async addr => addr === ip }, served)
+  const server = macEditor(folder, { host, login, roleOf: async addr => addr === ip ? 'editor' : undefined }, served)
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const port = (server.address() as AddressInfo).port

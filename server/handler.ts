@@ -31,7 +31,7 @@ import { pictureFromDisk } from './liveReading.ts'
 import { NO_BROWSER, previewUnavailable, type PreviewRenderer } from './previewBrowser.ts'
 import { newId } from '../src/model/id.ts'
 import type { ActionAnswer, ActionRequest, FindAnswer, ImageUpload, LivePictureRequest, OtherVaultAnswer, PreviewAnswer, SaveAnswer, SaveRequest, VaultAnswer } from '../src/persistence/vaultApi.ts'
-import { AGENT_HEADER, FIND_PAGE_LIMIT, NEW_BOARD, PREVIEW_DRAWING_HEADER, PREVIEW_REVISION_HEADER, PREVIEW_UPDATED_HEADER, TOKEN_COOKIE, VAULT_HEADER, vaultTokenCookieName } from '../src/persistence/vaultApi.ts'
+import { AGENT_HEADER, FIND_PAGE_LIMIT, NEW_BOARD, PHONE_HEADER, PREVIEW_DRAWING_HEADER, PREVIEW_REVISION_HEADER, PREVIEW_UPDATED_HEADER, TOKEN_COOKIE, VAULT_HEADER, vaultTokenCookieName } from '../src/persistence/vaultApi.ts'
 import { agentName } from './liveHub.ts'
 import { errorCode, listNames } from './files.ts'
 import type { LiveHub } from './liveHub.ts'
@@ -105,6 +105,8 @@ const STATUS: Record<Exclude<SaveAnswer | ActionAnswer, { ok: true }>['error'], 
   'cannot-write': 507, // rule W1: the folder refused the write; not a fault in Yuriful
   'bad-request': 400,
   deleted: 410, // B32: the board lies in this computer's bin
+  'being-edited': 409,
+  decided: 409,
 }
 
 /** The board actions of step 3b, by the last segment of `/api/boards/<file>/<action>`. */
@@ -435,7 +437,7 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
     const reading = method === 'GET' && action === 'details'
     if (!reading && !only('POST')) return void req.resume()
     try {
-      const input = reading ? {asset:url.searchParams.get('asset')} : JSON.parse((await readBody(req, 32 * 1024)).toString('utf8'))
+      const input = reading ? {asset:url.searchParams.get('asset'), look:url.searchParams.get('look') === '1'} : JSON.parse((await readBody(req, 32 * 1024)).toString('utf8'))
       if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Choose a picture.')
       if (action === 'details' && !reading) {
         input.asset = url.searchParams.get('asset')
@@ -681,7 +683,19 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
       if (e instanceof TooLarge) return tooLarge(res, 'This save is too large.')
       return send(res, 400, { ok: false, error: 'bad-request', detail: 'A save is JSON.' })
     }
-    const answer = await vault.save(name, body, event => live?.broadcastNote(event))
+    const phone = req.headers[PHONE_HEADER.toLowerCase()] !== undefined
+    // A phone saves a board for one reason. The vault checks that what it names still waits.
+    if (phone && (typeof body.accept !== 'object' || body.accept === null)) {
+      return send(res, 400, { ok: false, error: 'bad-request', detail: 'A phone saves only the changes of a proposal it accepts.' })
+    }
+    const answer = await vault.save(name, body, event => live?.broadcastNote(event), phone ? () => live?.isBeingEdited(name, body.id ?? '') ?? false : undefined)
+    if (answer.ok && typeof body.id === 'string') {
+      const change = { type: 'board-changed' as const, boardId: body.id, boardFile: answer.file, ...(body.base !== null && { base: body.base }), rev: answer.rev }
+      // A tab takes a phone's save as it takes an agent's. Of a tab's own saves only phones hear.
+      if (phone) live?.broadcastBoard(change)
+      else live?.tellListeners(change)
+      if (body.accept) proposalsChanged(live, answer.file)
+    }
     if (answer.ok && name !== NEW_BOARD && answer.file !== name) live?.broadcastAgentInbox?.()
     sendAnswer(res, answer)
   } else if (parts.length >= 3 && parts[0] === 'boards' && ACTIONS.has(parts[parts.length - 1]!)) {
@@ -722,9 +736,11 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
         isBusy: () => live?.hasBusyBoard(name, id ?? '') ?? false,
       } : undefined)
       if (!answer.ok) return sendAnswer(res, answer)
-      if (agent && answer.changed) live?.broadcastBoard({
-        type: 'board-changed', boardId: answer.boardId, boardFile: answer.file, base: answer.base, rev: answer.rev, title: answer.title, agent,
-      })
+      if (answer.changed) {
+        const change = { type: 'board-changed' as const, boardId: answer.boardId, boardFile: answer.file, base: answer.base, rev: answer.rev, title: answer.title }
+        if (agent) live?.broadcastBoard({ ...change, agent })
+        else live?.tellListeners(change)
+      }
       live?.broadcastAgentInbox?.()
       return sendAnswer(res, { ok: true, file: answer.file })
     }

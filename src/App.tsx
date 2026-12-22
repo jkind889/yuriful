@@ -148,6 +148,7 @@ export default function App() {
             subscribe: opened.subscribe,
             onNote: (message) => opened.noteEvent(message),
             onBoard: (message) => opened.externalBoardChanged(message),
+            onBack: () => opened.lookForNewerBoard(),
             onInbox: () => {
               if (!gone) setStashSignal(n => n + 1)
             },

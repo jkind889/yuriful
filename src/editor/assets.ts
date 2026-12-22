@@ -93,8 +93,13 @@ export class AssetCache implements AssetSource {
       URL.revokeObjectURL(url)
       throw new Error('The image cache has been disposed.')
     }
-    this.entries.set(asset.id, { url, element, asset })
+    this.entries.set(asset.id, { url, element, asset: this.keeps(asset) })
     return element
+  }
+
+  /** What is kept of an asset beside its decoded picture: all of it, so a save or an undo has the bytes. */
+  protected keeps(asset: StoredAsset): StoredAsset {
+    return asset
   }
 
   dispose() {

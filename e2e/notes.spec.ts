@@ -13,7 +13,7 @@ import type { BoardState } from '../src/model/ops.ts'
 import type { FrameRecord, ObjectRecord, TextRecord } from '../src/model/types.ts'
 import { pollForSave, APP_READY_MS, quickBoardSaves, undoButton } from './helpers.ts'
 import { newVaultContext } from './boardPages.ts'
-import { openBoardAddress, readVaultBoard, startVaultProcess } from './vaultProcess.ts'
+import { openBoardAddress, readVaultBoard, startVaultProcess, waitVaultSaved } from './vaultProcess.ts'
 import type { VaultProcess } from './vaultProcess.ts'
 
 const RICH = [
@@ -200,6 +200,108 @@ test('rule 66, N18: editing a note on the canvas writes only the changed line; f
     await page.keyboard.press('Escape')
     await expect(editorEl(page)).toHaveCount(0)
     await pollForSave(() => note('Pressing notes.md')).toBe(RICH.replace('Last line', 'Last line, edited'))
+  })
+})
+
+test('closing the tab asks first while a note’s words are still on their way to its file, and not once they are there', async ({ browser }) => {
+  const objects = [card('card-n', { text: 'Low water', noteFile: 'Tides.md' }, { left: 120, top: 140 })]
+  await withNotesBoard(browser, { objects, notes: { 'Tides.md': 'Low water\n' } }, async ({ page, vault, note }) => {
+    let release = () => {}
+    const written = new Promise<void>((done) => (release = done))
+    await page.route('**/api/notes/**', async (route) => {
+      if (route.request().method() === 'PUT') await written
+      await route.continue()
+    })
+    const asked: string[] = []
+    page.on('dialog', (d) => {
+      asked.push(d.type())
+      void d.dismiss() // stay
+    })
+    await edit(page, 'card-n')
+    await page.keyboard.press('ControlOrMeta+End')
+    await page.keyboard.type(' at noon')
+    await page.keyboard.press('Escape')
+    await waitSavedBoard(vault.folder, (objs) => objs[0]?.text === 'Low water at noon')
+    await waitVaultSaved(page, vault.folderName)
+    expect(note('Tides.md')).toBe('Low water\n')
+    await page.close({ runBeforeUnload: true })
+    await expect.poll(() => asked).toEqual(['beforeunload'])
+    expect(page.isClosed()).toBe(false)
+
+    release()
+    await pollForSave(() => note('Tides.md')).toBe('Low water at noon\n')
+    await page.waitForTimeout(300) // the answer is back in the tab
+    const closed = page.waitForEvent('close')
+    await page.close({ runBeforeUnload: true })
+    await closed
+    expect(asked).toHaveLength(1)
+  })
+})
+
+test('closing the tab still asks after a note’s file has been refused more than five times, until it holds the words', async ({ browser }) => {
+  test.setTimeout(60_000)
+  const objects = [card('card-n', { text: 'Low water', noteFile: 'Tides.md' }, { left: 120, top: 140 })]
+  await withNotesBoard(browser, { objects, notes: { 'Tides.md': 'Low water\n' } }, async ({ page, vault, note }) => {
+    let refused = 0
+    await page.route('**/api/notes/**', async (route) => {
+      if (route.request().method() !== 'PUT') return route.continue()
+      refused++
+      await route.fulfill({ status: 423, json: { ok: false, error: 'busy', path: 'Tides.md' } })
+    })
+    const asked: string[] = []
+    page.on('dialog', (d) => {
+      asked.push(d.type())
+      void d.dismiss() // stay
+    })
+    await edit(page, 'card-n')
+    await page.keyboard.press('ControlOrMeta+End')
+    await page.keyboard.type(' at noon')
+    await page.keyboard.press('Escape')
+    await waitSavedBoard(vault.folder, (objs) => objs[0]?.text === 'Low water at noon')
+    await expect.poll(() => refused, { timeout: 30_000 }).toBeGreaterThan(5)
+    await waitVaultSaved(page, vault.folderName)
+    await page.close({ runBeforeUnload: true })
+    await expect.poll(() => asked).toEqual(['beforeunload'])
+    expect(note('Tides.md')).toBe('Low water\n')
+
+    await page.unroute('**/api/notes/**')
+    await pollForSave(() => note('Tides.md')).toBe('Low water at noon\n')
+    await page.waitForTimeout(300) // the answer is back in the tab
+    const closed = page.waitForEvent('close')
+    await page.close({ runBeforeUnload: true })
+    await closed
+    expect(asked).toHaveLength(1)
+  })
+})
+
+test('looking around a board and closing it asks nothing and leaves alone a file that holds what no card can show', async ({ browser }) => {
+  const notes = { 'Blank.md': '\r\n', 'Styled.md': '<span data-font="display">Tide</span>\n' }
+  const objects = [
+    card('card-blank', { text: 'Old words', noteFile: 'Blank.md' }, { left: 80, top: 100 }),
+    card('card-styled', { text: 'Old words', font: 'display', noteFile: 'Styled.md' }, { left: 80, top: 260 }),
+  ]
+  await withNotesBoard(browser, { objects, notes }, async ({ page, vault, note }) => {
+    const puts: string[] = []
+    page.on('request', (r) => {
+      if (r.method() === 'PUT' && r.url().includes('/api/notes/')) puts.push(r.url())
+    })
+    const asked: string[] = []
+    page.on('dialog', (d) => {
+      asked.push(d.type())
+      void d.accept()
+    })
+    await expect(cardEl(page, 'card-styled')).toHaveText('Tide')
+    await expect(cardEl(page, 'card-blank')).not.toContainText('Old words')
+    await page.getByRole('button', { name: 'Zoom in', exact: true }).click()
+    await page.waitForTimeout(700) // longer than a note waits before it is saved
+    await waitVaultSaved(page, vault.folderName)
+    const closed = page.waitForEvent('close')
+    await page.close({ runBeforeUnload: true })
+    await closed
+    await new Promise((done) => setTimeout(done, 300)) // a write sent as the page went would have landed
+    expect(asked).toEqual([])
+    expect(puts).toEqual([])
+    for (const [name, bytes] of Object.entries(notes)) expect(note(name)).toBe(bytes)
   })
 })
 
