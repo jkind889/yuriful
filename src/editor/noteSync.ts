@@ -211,8 +211,9 @@ interface NoteState {
   /** Rule 67: Restore's words before, written back byte for byte while a card shows exactly them. */
   restore: { content: string; doc: NoteDocument } | null
   /**
-   * Goes up each time the tab learns what the file holds, or that it is gone. The revision can't tell that:
-   * it is made from the words, so words written and taken back have the one they began with.
+   * Goes up with everything that makes an answer still on its way out of date: the tab learns what the file
+   * holds or that it is gone, the live link tells of the note, or the note is asked for again (`reread`). The
+   * revision can't tell that: it is made from the words, so words written and taken back have the one they began with.
    */
   news: number
 }
@@ -316,15 +317,20 @@ export class NoteSync {
 
   /** The board can finish saving before a note file does. Keep those words on the canvas. */
   hasLocalChanges() {
-    return this.making() || (this.named.size > 0 && this.host.cards().some(card => {
-      const note = this.notes.get(card.noteFile)
-      return note && !this.pending.has(card.id) && note.content !== null && !note.missing && !this.stuck(card.noteFile) && this.markdownOf(card, note) !== note.content
-    }))
+    return this.making() || (this.named.size > 0 && this.host.cards().some((card) => !this.stuck(card.noteFile) && this.ahead(card)))
   }
 
   /** Words are on their way to a note's file, or a copy's file is being made. Asked at every move of the view, so it reads no card. */
   get saving(): boolean {
     return this.making() || [...this.unsaved].some((path) => !this.stuck(path))
+  }
+
+  /**
+   * Closing the tab now could lose words: a card has some that its file doesn't hold, a write is not settled, or a
+   * copy's file is being made. Unlike `saving`, it never gives up on a file that can't be written.
+   */
+  get unwritten(): boolean {
+    return this.making() || [...this.unsaved].some((path) => !this.notes.get(path)?.missing) || this.host.cards().some((card) => this.ahead(card))
   }
 
   private making(): boolean {
@@ -443,10 +449,15 @@ export class NoteSync {
 
   /** The note's card has words its file does not hold. */
   private differs(path: string): boolean {
-    const s = this.notes.get(path)
-    if (!s || s.content === null || s.missing || !this.host.editable()) return false
+    if (!this.host.editable()) return false
     const card = this.cardOf(path)
-    return card !== undefined && this.markdownOf(card, s) !== s.content
+    return card !== undefined && this.ahead(card)
+  }
+
+  /** The card has words its note's file does not hold, whether or not they can be written now. */
+  private ahead(card: NoteCard): boolean {
+    const s = this.notes.get(card.noteFile)
+    return s !== undefined && s.content !== null && !s.missing && !this.pending.has(card.id) && this.markdownOf(card, s) !== s.content
   }
 
   /** The Markdown a card's words write over the file as last read; Restore's words before exactly, while the card shows them. */
@@ -742,15 +753,16 @@ export class NoteSync {
   /**
    * Reads every note of the board again, for what the live link could not tell while it was broken, and takes
    * what it finds as if it had been told. The read is outside the note's queue, so a slow answer never holds back
-   * a save. Its answer is used in the queue, and only if the tab has learnt nothing of the file since it asked:
-   * words this tab wrote meanwhile are never replaced by older ones. False when a note could not be read.
+   * a save. Its answer is used in the queue, and only if nothing has made it out of date since it asked
+   * (`NoteState.news`): words this tab wrote or was told of meanwhile are never replaced by older ones, and of
+   * several looks only the newest counts. False when a note could not be read.
    */
   async reread(): Promise<boolean> {
     const read = await Promise.all([...this.named].map(async (path) => {
       // The answer to a save already sent would make this one look out of date.
       await this.chains.get(path)
       const s = this.notes.get(path)
-      const news = s?.news
+      const news = s && ++s.news
       const answer = await this.host.api.read(path).catch(() => null)
       if (this.disposed || !answer || (!answer.ok && answer.error !== 'not-found' && answer.error !== 'bad-path')) return false
       await this.chain(path, async () => {
@@ -765,6 +777,11 @@ export class NoteSync {
 
   heard(message: LiveNoteMessage): { renamed?: { from: string; to: string; updatedBoards: string[] } } {
     if (this.disposed) return {}
+    // Also when it only confirms what the tab knows: an answer asked for before it is out of date.
+    for (const path of message.type === 'note-renamed' ? [message.from, message.to] : 'path' in message ? [message.path] : []) {
+      const s = this.notes.get(path)
+      if (s) s.news++
+    }
     if (message.type === 'note-changed') {
       const s = this.notes.get(message.path)
       if (!s || (s.revision === message.revision && !s.missing)) return {}

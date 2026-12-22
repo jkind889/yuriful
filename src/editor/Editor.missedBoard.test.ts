@@ -305,11 +305,33 @@ it('asks before the tab closes until the note’s file has the words, and not ot
   expect(asksBeforeLeaving()).toBe(false)
 })
 
-it('stops asking about a note it has given up waiting for', async () => {
+it('goes on asking about a note it has given up waiting for, until an Undo, and about new words after that', async () => {
+  const save = folder.notes.save
   folder.notes.save = async () => ({ ok: false, error: 'busy', path: NOTE })
   await writeNote('High at ten')
-  expect(asksBeforeLeaving()).toBe(true)
   await pass(10_000)
+  expect(busy()).toBe(false)
+  expect(asksBeforeLeaving()).toBe(true)
+  editor.undo()
+  await pass(3000)
+  expect(asksBeforeLeaving()).toBe(false)
+  await writeNote('High at noon')
+  expect([busy(), asksBeforeLeaving()]).toEqual([false, true])
+  folder.notes.save = save
+  await pass(3000)
+  expect(folder.api.words(NOTE)).toBe('High at noon\n')
+  expect(asksBeforeLeaving()).toBe(false)
+})
+
+it('does not ask about a note on a board that has become read-only', async () => {
+  folder.notes.save = async () => ({ ok: false, error: 'busy', path: NOTE })
+  await writeNote('High at ten')
+  await pass(10_000)
+  expect(asksBeforeLeaving()).toBe(true)
+  folder.elsewhere()
+  editor.setTitle('Mine') // refused: the folder has a newer board
+  await pass(1500)
+  expect(editor.getState().readOnly).not.toBeNull()
   expect(asksBeforeLeaving()).toBe(false)
 })
 

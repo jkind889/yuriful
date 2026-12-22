@@ -238,6 +238,42 @@ test('closing the tab asks first while a note’s words are still on their way t
   })
 })
 
+test('closing the tab still asks after a note’s file has been refused more than five times, until it holds the words', async ({ browser }) => {
+  test.setTimeout(60_000)
+  const objects = [card('card-n', { text: 'Low water', noteFile: 'Tides.md' }, { left: 120, top: 140 })]
+  await withNotesBoard(browser, { objects, notes: { 'Tides.md': 'Low water\n' } }, async ({ page, vault, note }) => {
+    let refused = 0
+    await page.route('**/api/notes/**', async (route) => {
+      if (route.request().method() !== 'PUT') return route.continue()
+      refused++
+      await route.fulfill({ status: 423, json: { ok: false, error: 'busy', path: 'Tides.md' } })
+    })
+    const asked: string[] = []
+    page.on('dialog', (d) => {
+      asked.push(d.type())
+      void d.dismiss() // stay
+    })
+    await edit(page, 'card-n')
+    await page.keyboard.press('ControlOrMeta+End')
+    await page.keyboard.type(' at noon')
+    await page.keyboard.press('Escape')
+    await waitSavedBoard(vault.folder, (objs) => objs[0]?.text === 'Low water at noon')
+    await expect.poll(() => refused, { timeout: 30_000 }).toBeGreaterThan(5)
+    await waitVaultSaved(page, vault.folderName)
+    await page.close({ runBeforeUnload: true })
+    await expect.poll(() => asked).toEqual(['beforeunload'])
+    expect(note('Tides.md')).toBe('Low water\n')
+
+    await page.unroute('**/api/notes/**')
+    await pollForSave(() => note('Tides.md')).toBe('Low water at noon\n')
+    await page.waitForTimeout(300) // the answer is back in the tab
+    const closed = page.waitForEvent('close')
+    await page.close({ runBeforeUnload: true })
+    await closed
+    expect(asked).toHaveLength(1)
+  })
+})
+
 test('N17, T5, T10: Add note… places a note from notes/, and Recently deleted brings a binned one back', async ({ browser }) => {
   const other = card('card-other', { text: 'Loose words' }, { left: 80, top: 80 })
   await withNotesBoard(browser, { objects: [other], notes: { 'Tracklist.md': 'Side A\n\nOne\n' } }, async ({ page, vault, note }) => {
