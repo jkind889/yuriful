@@ -353,7 +353,7 @@ A phone opens a board to look at it and decide on what waits. It never makes or 
 - **D1 Waiting.** The bar at the top says "N waiting" for this board's open proposals and unanswered questions. It is absent at none.
 - **D2 Proposal.** Its sheet gives the agent, the reason, the changes and any warnings. The board moves to the change and marks it. Accept and Reject act on the whole proposal. Choosing some of its changes stays on the computer.
 - **D3 Accept.** It applies exactly what the desktop's Accept all applies, as one step that can be undone on the computer. "Saved" is said only once the folder has it. If the board changed meanwhile nothing is lost or overwritten, and the sheet says to look again.
-- **D4 Notes.** A proposal that changes the words of a note can only be accepted on the computer. The sheet says so. Reject still works.
+- **D4 Notes.** A proposal that changes the words of a note, or deletes this board's last card for a note, can only be accepted on the computer. The sheet says so. Reject still works.
 - **D5 Question.** Its sheet gives the question and one button for each answer the agent offered.
 - **D6 Next.** Answering one shows the next. After the last the sheet closes.
 - **S1 Who.** Only phones named when the link was started, on the owner's own account, get this view, and they never get the full editor.
