@@ -47,22 +47,25 @@ export function acceptRows(
   noteWords?: (file: string) => string | null,
 ): AcceptResult {
   const wanted = new Set(accept)
-  const items = proposal.items.filter((item) => wanted.has(item.n))
-  // A capture has a single primary addition, followed at most by its caption.
-  const capture = proposal.inbox && captureCardId(proposal.inbox)
-  if (capture && board.objects.some(o => o.id === capture)) {
-    return { board, applied: [], made: [], notApplied: items.map(({n}) => ({ n, why: 'This capture is already on this board.' })) }
+  // A captured card keeps its capture's id, so the saved board alone says that it left Stash. Its caption has an ordinary one.
+  const captures = new Map((proposal.captures ?? []).map((c) => [c.n, captureCardId(c.id)]))
+  if (proposal.inbox && proposal.items[0]) captures.set(proposal.items[0].n, captureCardId(proposal.inbox))
+  const placed = new Map([...captures].filter(([, id]) => board.objects.some((o) => o.id === id)))
+  // A capture placed meanwhile stays where it is, and the rows that name its card find it there.
+  const current: Proposal = placed.size === 0 ? proposal : {
+    ...proposal,
+    items: proposal.items.map((item) => {
+      const made = placed.get(item.n)
+      return made === undefined || item.outcome ? item : { ...item, outcome: { state: 'accepted', at: 0, made } }
+    }),
   }
-  let first = true
-  const allocate = () => {
-    if (!first || !capture) return newId()
-    first = false
-    return capture
-  }
-  const { resolved, unresolved, board: next } = resolveRows(items, proposal, board, sizer, allocate, noteWords)
+  const already = [...wanted].filter((n) => placed.has(n)).map((n) => ({ n, why: 'This capture is already on this board.' }))
+  const items = current.items.filter((item) => wanted.has(item.n) && !placed.has(item.n))
+  const allocate = (row?: number) => (row !== undefined && captures.get(row)) || newId()
+  const { resolved, unresolved, board: next } = resolveRows(items, current, board, sizer, allocate, noteWords)
   const missing = [...wanted].filter((n) => !proposal.items.some((item) => item.n === n)).map((n) => ({ n, why: `The proposal has no change ${n}.` }))
   const applied: number[] = []
-  const notApplied = [...unresolved, ...missing]
+  const notApplied = [...already, ...unresolved, ...missing]
   for (const row of resolved) {
     if (row.kind === 'resize' && row.keptSize) notApplied.push({ n: row.n, why: 'The frame layout keeps this item at its current size.' })
     else applied.push(row.n)

@@ -137,7 +137,7 @@ test('add-video and Stash video propose_capture work end to end through hidden-b
     await page.getByRole('button', { name: /Proposals, 1 waiting/ }).click()
     await page.getByRole('complementary', { name: 'Proposals' }).getByRole('button', { name: 'Reject all' }).click()
     await expect.poll(() => findImageFile(rejVideoAsset, fs.readdirSync(assetsDir))).toBeNull()
-    expect(findImageFile(rejPosterAsset, fs.readdirSync(assetsDir))).toBeNull()
+    await expect.poll(() => findImageFile(rejPosterAsset, fs.readdirSync(assetsDir))).toBeNull()
 
     // 5. Stash video propose_capture (1-call exempt) extracts stills via hidden browser, creates proposal, accepts!
     const cap = await callTool(folder, 'capture', { video: clipPath }, agent)

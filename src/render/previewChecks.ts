@@ -10,6 +10,7 @@ import { sourceToScene } from '../model/crop.ts'
 import { paperPad } from '../model/paper.ts'
 import { DEFAULT_FONT, DEFAULT_TEXT_COLOR, HEADING_SCALE, isHeadingLevel } from '../model/richText.ts'
 import { boxOf } from '../model/sizes.ts'
+import type { WaitingBox } from '../model/proposals/pendingBatch.ts'
 import type { BoardDoc, FrameRecord, ObjectRecord, TextRecord } from '../model/types.ts'
 import type { Rect } from '../model/viewport.ts'
 import type { MeasuredBox, PreviewCheckResult } from './protocol.ts'
@@ -264,9 +265,25 @@ function checkPairs(
   }
 }
 
-/** Run on the final, settled scene while the preview's fonts and bitmaps are still live. */
+/** What lands on something another proposal waits to add. Only the owner knows which will be accepted, so it is never refused. */
+function checkWaiting(boxes: MeasuredBox[], names: ReadonlyMap<string, string>, moved: ReadonlySet<string>, waiting: readonly WaitingBox[], warnings: string[]) {
+  for (const box of boxes) {
+    if (!moved.has(box.id)) continue
+    const told = new Set<string>()
+    for (const other of waiting) {
+      // Frames meet frames and cards meet cards. A loose card also meets a frame.
+      const apart = box.kind === 'frame' ? other.kind !== 'frame' : other.kind === 'frame' && box.frameId !== undefined
+      if (apart || told.has(other.proposal) || horizontal(box, other) <= 1 || vertical(box, other) <= 1) continue
+      told.add(other.proposal)
+      const label = box.kind === 'frame' ? 'Frame' : box.kind === 'text' ? 'Text' : box.kind === 'video' ? 'Video' : 'Picture'
+      warnings.push(`${label} “${names.get(box.id)}” overlaps “${other.name}”, which proposal ${other.proposal} is waiting to add. Fine if intended.`)
+    }
+  }
+}
+
+/** Run on the final, settled scene while the preview's fonts and bitmaps are still live. `waiting`: what other proposals would add. */
 export async function checkPreview(
-  board: BoardDoc, boxes: MeasuredBox[], images: Images, failedAssets: ReadonlySet<string>, scope?: ProposalScope,
+  board: BoardDoc, boxes: MeasuredBox[], images: Images, failedAssets: ReadonlySet<string>, scope?: ProposalScope, waiting: readonly WaitingBox[] = [],
 ): Promise<PreviewCheckResult> {
   const result: PreviewCheckResult = { refusals: [], warnings: [] }
   const { refusals, warnings } = result
@@ -302,6 +319,7 @@ export async function checkPreview(
     refusals.push(`Picture “${picture ? name(picture) : id}” did not load.`)
   }
   checkPairs(boxes, names, moved, result)
+  checkWaiting(boxes, names, moved, waiting, warnings)
 
   for (const group of [board.frames, board.objects.filter(rec => rec.type === 'text')]) {
     if (group.length < 2 || (scope && !before)) continue

@@ -5,6 +5,8 @@ import { beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import type { Editor, EditorState } from '../editor/Editor.ts'
 import type { PendingProposal } from '../editor/pendingProposals.ts'
 import type { Proposal } from '../model/proposals/index.ts'
+import type { RequestCard } from '../model/requests.ts'
+import { linkedProposals } from './Annotations.tsx'
 import { ProposalPanel } from './ProposalPanel.tsx'
 
 const file = 'Study #2.board.jsonl'
@@ -218,4 +220,39 @@ it('keeps tick and decision keys in the panel and moves focus to the next row af
   expect(document.activeElement).toBe(button('Accept'))
   expect(button('Accept all')).toBeDefined()
   expect(canvas).not.toHaveBeenCalled()
+})
+
+it('says what a combined proposal was made from, and folds away only what is known', () => {
+  const details = () => host.querySelector('details')
+  render()
+  expect(details()).toBeNull()
+  expect(host.textContent).not.toContain('Combined')
+  list = [{ ...list[0]!, proposal: {
+    ...proposal, model: 'Opus 5', supersedes: ['a', 'b'],
+    contributors: [{ id: 'a', agent: 'Luna', model: 'Sonnet 5', run: 'run-one-1' }, { id: 'b', agent: 'June', run: 'run-two-2' }],
+  } }]
+  act(() => root.unmount())
+  root = createRoot(host)
+  render()
+  expect(host.querySelector('.proposal-combined')?.textContent).toBe('Combined 2 proposals')
+  expect(details()!.open).toBe(false)
+  for (const words of ['Luna · Sonnet 5', 'June', 'Opus 5']) expect(details()!.textContent).toContain(words)
+  expect(details()!.textContent).not.toContain('Passed')
+  expect(details()!.textContent).not.toContain('nknown')
+  key(details()!.querySelector('summary')!, ' ')
+  expect(canvas).not.toHaveBeenCalled()
+})
+
+it('leads an open request to every waiting proposal made for it, and a question to the one that replaced its own', () => {
+  const waiting = [
+    { proposal: { ...proposal, id: 'a', request: 'r' }, rows: [] }, { proposal: { ...proposal, id: 'b', request: 'other' }, rows: [] },
+    { proposal: { ...proposal, id: 'c', request: 'r', supersedes: ['old'] }, rows: [] },
+  ]
+  const card = { v: 1, id: 'r', board: 'b', at: 1, version: 1, x: 0, y: 0, words: 'More?', target: { ids: ['f'] } } as unknown as RequestCard
+  const question = { agent: 'Sol', choices: ['A', 'B'] }
+  expect(linkedProposals(card, waiting)).toEqual(['a', 'c'])
+  expect(linkedProposals({ ...card, answer: { agent: 'Sol', at: 1, words: 'Done' } } as RequestCard, waiting)).toEqual([])
+  expect(linkedProposals({ ...card, question } as RequestCard, waiting)).toEqual([])
+  expect(linkedProposals({ ...card, question: { ...question, proposal: 'old' } } as RequestCard, waiting)).toEqual(['c'])
+  expect(linkedProposals({ ...card, question: { ...question, proposal: 'old', reply: 'A' } } as RequestCard, waiting)).toEqual([])
 })

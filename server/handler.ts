@@ -44,9 +44,10 @@ import { proposalAssets } from './rejectedImages.ts'
 import { VideoRefusal, videoHeaders } from './videoCapture.ts'
 import { inboxAction, inboxImage, inboxVideoStat, saveVideo, StashCheckRefusal } from './inbox.ts'
 import { imageAction } from './imageLibrary.ts'
-import { boardDraftFingerprint, canonicalImageName, noBoardPass, noProposalPass, passArtifacts, proposalChangesFingerprint, proposalImageHash, sha256Hex, type PassArtifacts, type PreviewGate } from './previewGate.ts'
+import { boardDraftFingerprint, canonicalImageName, noBoardPass, noProposalPass, passArtifacts, proposalChangesFingerprint, proposalImageHash, reservationOf, sha256Hex, type PassArtifacts, type PreviewGate } from './previewGate.ts'
 import { previewBoardFromOutline, readAgentBoard } from './agentBoards.ts'
-import { draftContextOf, PROPOSAL_ID, proposalRenderBase, readDraftBody, readOutcomesBody } from './proposals.ts'
+import { linkDraft, renderLinks } from './draftLinks.ts'
+import { confirmImages, confirmVideos, draftContextOf, PROPOSAL_ID, proposalRenderBase, readCollection, readDraftBody, readOutcomesBody, tiesRefusal } from './proposals.ts'
 import { findInFolder } from './readingFolder.ts'
 import { wikiIndex } from './wikiIndex.ts'
 import { boardNameRefusal } from './vault.ts'
@@ -80,6 +81,8 @@ const PROPOSAL_STATUS: Record<string, number> = {
   unreadable: 409,
   'invalid-draft': 422,
   'no-pass': 409,
+  superseded: 409,
+  'waiting-changed': 409,
   'invalid-outcomes': 422,
   busy: 503,
   'cannot-write': 507,
@@ -107,6 +110,7 @@ const STATUS: Record<Exclude<SaveAnswer | ActionAnswer, { ok: true }>['error'], 
   deleted: 410, // B32: the board lies in this computer's bin
   'being-edited': 409,
   decided: 409,
+  superseded: 409,
 }
 
 /** The board actions of step 3b, by the last segment of `/api/boards/<file>/<action>`. */
@@ -1070,6 +1074,8 @@ function uploadedHashes(folder: string, images: ReadonlyMap<string, DraftImage>,
 }
 
 const proposalPreviewBody = z.object({
+  supersedes: z.array(z.string()).optional(),
+  request: z.string().optional(),
   videos: z.array(z.object({ file: z.string().min(1), name: z.string().min(1).optional(), previewVideoId: z.string().min(1) })).max(MAX_PROPOSAL_VIDEOS).default([]),
   changes: z.array(z.unknown()).default([]),
   assets: z.array(z.object({ file: z.string().min(1), name: z.string().min(1).optional(), mimeType: z.string(), dataBase64: z.string().min(1) })).max(100).default([]),
@@ -1116,6 +1122,12 @@ async function renderProposalPreview(vault: Vault, req: IncomingMessage, res: Se
   if (changes.length && gate && !gate.hasLooked(agent, board.id, board.rev)) {
     return send(res, 409, { ok: false, error: 'look-first', detail: 'Look at this board first with preview_proposal (without changes) before previewing changes.' })
   }
+  // Checked before anything is drawn, and all of it again under the locks when the changes are sent.
+  const ties = tiesRefusal(input)
+  if (ties !== null) return send(res, 400, { ok: false, error: 'bad-request', detail: ties })
+  const links = linkDraft(vault.folder, board.id, input, readCollection(vault.folder, board.id))
+  if (!links.ok) return send(res, PROPOSAL_STATUS[links.refused.error] ?? 400, links.refused)
+  const { linked } = links
   if (!renderer) return send(res, 503, { ok: false, detail: NO_BROWSER })
 
   const boardVer = gate?.boardVersion(board.id)
@@ -1166,12 +1178,16 @@ async function renderProposalPreview(vault: Vault, req: IncomingMessage, res: Se
         return invalid([name + ': ' + (e instanceof Error ? e.message : 'Could not decode this video.')])
       } finally { staging.discard(previewVideoId) }
     }
-    const context = draftContextOf(vault.folder, board.doc, images, videos)
-    const read = readDraft(changes, context)
+    // A picture of the vault stands under the name `expandReuse` gave it, whatever the draft calls its own files.
+    for (const [file, image] of confirmImages(vault.folder, linked.images)) images.set(file, image)
+    for (const [file, video] of confirmVideos(vault.folder, linked.videos)) videos.set(file, video)
+    const context = { ...draftContextOf(vault.folder, board.doc, images, videos), literalRows: linked.literalRows }
+    const read = readDraft(linked.changes, context)
     if (!read.ok) return invalid(read.refusals)
     proposal = {
       v: 1, board: board.id, base: board.rev, author: { kind: 'agent', name: agent },
       id: newId(), run: newId(), reason: 'Preview', at: Date.now(), items: read.items,
+      ...(linked.request !== undefined && { request: linked.request }), ...(linked.captures.length && { captures: linked.captures }),
     }
     // Check targets before launching Chromium; Chromium re-resolves after measuring real card heights.
     const check = resolveRows(read.items, proposal, doc, { textHeight: rec => rec.drawnHeight ?? oneLineHeight(rec) }, newId, context.noteWords)
@@ -1185,10 +1201,13 @@ async function renderProposalPreview(vault: Vault, req: IncomingMessage, res: Se
       }
     }
   }
+  const extra = proposal && renderLinks(vault.folder, linked.others, proposal.items)
   const result = await renderer.renderProposal({
-    ...request, fontIds: [...fontIds],
+    ...request, fontIds: [...new Set([...fontIds, ...extra?.fontIds ?? []])],
+    assetUrls: Object.assign(request.assetUrls, extra?.assetUrls),
     ...(proposal && { proposal }),
-    ...(noteWords && { noteWords }),
+    ...(extra?.waiting && { waiting: extra.waiting }),
+    ...((noteWords || Object.keys(extra?.noteWords ?? {}).length) && { noteWords: { ...extra?.noteWords, ...noteWords } }),
   })
   if (res.destroyed) return
   if (!result.ok) {
@@ -1203,14 +1222,14 @@ async function renderProposalPreview(vault: Vault, req: IncomingMessage, res: Se
     gate?.recordLook(agent, board.id, board.rev)
     return send(res, 200, { ...base, mode: 'look' })
   }
-  const fingerprint = proposalChangesFingerprint(changes, hashes)
+  const fingerprint = proposalChangesFingerprint(changes, hashes, { supersedes: input.supersedes, request: linked.request, rows: linked.rows })
   if (result.checks?.refusals.length) {
     gate?.consumeProposalPass(agent, board.id, board.rev, fingerprint)
     return send(res, 422, { ok: false, error: 'check-failed', ...result.checks, overview: result.overview, ...(result.close && { close: result.close }) })
   }
   if (!result.close) return send(res, 422, { ok: false, detail: 'Yuriful could not draw the close view.' })
-  gate?.grantProposalPass(agent, board.id, board.rev, fingerprint, { ...passArtifacts(result), ...(extractedVideos.size && { extractedVideos }) })
-  send(res, 200, { ...base, mode: 'changes', close: result.close, boxes: result.boxes, warnings: result.checks?.warnings ?? [] })
+  gate?.grantProposalPass(agent, board.id, board.rev, fingerprint, { ...passArtifacts(result), reservation: reservationOf(linked.others), ...(extractedVideos.size && { extractedVideos }) })
+  send(res, 200, { ...base, mode: 'changes', close: result.close, boxes: result.boxes, warnings: result.checks?.warnings ?? [], ...(extra?.waiting && { waiting: extra.waiting.length }) })
 }
 
 function proposalsChanged(live: LiveHub | undefined, file: string) {
@@ -1301,7 +1320,10 @@ async function proposalRoute(
         if (!stat?.isFile() || stat.size > VIDEO_VAULT_MAX_BYTES || !isVideoMime(assetContentType(stored))) return
         hashes.set(file, await proposalVideoHash(fs.createReadStream(full), imageNameOfFile(stored)))
       }
-      fingerprint = proposalChangesFingerprint(draft.changes, hashes)
+      // The rows taken over and the request as they are now. A change to them since the preview finds no pass.
+      const links = linkDraft(vault.folder, boardId, draft, readCollection(vault.folder, boardId))
+      if (!links.ok) return
+      fingerprint = proposalChangesFingerprint(draft.changes, hashes, { supersedes: draft.supersedes, request: links.linked.request, rows: links.linked.rows })
       matched = gate.proposalPassArtifacts(agent, boardId, rev, fingerprint)
       if (!matched) return
       for (const [file, id] of videos) {
@@ -1337,7 +1359,10 @@ async function proposalRoute(
     }
     const { changedBoard, ...proposed } = result
     if (changedBoard) live?.broadcastBoard({ type: 'board-changed', ...changedBoard, agent })
-    if (proposed.ok) proposalsChanged(live, name)
+    if (proposed.ok) {
+      proposalsChanged(live, name)
+      await vault.settleReplaced(proposed.proposal)
+    }
     return answer(proposed, 201)
   }
   let id = ''

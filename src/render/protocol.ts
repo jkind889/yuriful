@@ -110,7 +110,9 @@ export interface RenderProposalRequest {
   highlights: ProposalHighlight[]
   /** When given, Chromium measures existing cards first, resolves the proposal in real layout and derives highlights. */
   proposal?: Proposal
-  /** Linked note Markdown contents (`noteFile -> text`) needed when `proposal` adds linked note cards. */
+  /** The other proposals that wait on this board. `proposal` is placed clear of what they would add. They are not drawn. */
+  waiting?: Proposal[]
+  /** Linked note Markdown contents (`noteFile -> text`) needed when `proposal` or one of `waiting` adds linked note cards. */
   noteWords?: Record<string, string>
   /** Maximum width/height in pixels for each returned picture (default 1600). */
   maxSide?: number

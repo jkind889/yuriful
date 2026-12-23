@@ -18,8 +18,8 @@ import { isLibraryFontId } from '../model/fontLibrary.ts'
 import type { ImportedFonts } from './importedFonts.ts'
 import { writeBoardFile } from '../model/boardFile.ts'
 import type { BoardState } from '../model/ops.ts'
-import { acceptRows, resolveItems, statusOf } from '../model/proposals/index.ts'
-import type { AcceptResult, ItemStatus, Proposal, ProposalItem, ResolvedItem, Sizer } from '../model/proposals/index.ts'
+import { acceptRows, resolvePendingBatch, statusOf } from '../model/proposals/index.ts'
+import type { AcceptResult, ItemStatus, ListedProposal, Proposal, PendingResolution, ProposalItem, ResolvedItem, Sizer } from '../model/proposals/index.ts'
 import type { StoredAsset } from '../model/types.ts'
 import type { NoteApi } from '../persistence/noteApi.ts'
 import type { ProposalsApi } from '../persistence/proposalsClient.ts'
@@ -34,7 +34,7 @@ export interface PendingRow {
 
 /** A proposal with at least one undecided row (oldest first), and those rows. */
 export interface PendingProposal {
-  proposal: Proposal
+  proposal: ListedProposal
   rows: PendingRow[]
 }
 
@@ -91,6 +91,8 @@ export interface PendingHost {
   changed(): void
   /** Only the drawing changed (an image the layer draws has arrived): draw the layer again. */
   redraw(): void
+  /** Yuriful will never record an Accept this tab has put on its board: another proposal replaced this one, or it was decided elsewhere. */
+  acceptRefused?(id: string, why: 'superseded' | 'decided'): void
 }
 
 /** A decision the tab made and Yuriful has not taken yet (T35). */
@@ -117,9 +119,20 @@ function notesOf(item: ProposalItem, board: BoardState): string[] {
   return []
 }
 
+/** T31, T40: each undecided row's state, and what the pending ones draw. */
+function rowsOf({ proposal, statuses, resolved }: PendingResolution): PendingProposal {
+  return {
+    proposal,
+    rows: [...statuses].map(([n, status]) => {
+      const r = status.state === 'pending' ? resolved.get(n) : undefined
+      return { n, status, ...(r && { resolved: r }) }
+    }),
+  }
+}
+
 export class PendingProposals {
   /** The proposals of the last answer applied, oldest first. */
-  private served: Proposal[] = []
+  private served: ListedProposal[] = []
   /** Where each proposed image is kept in `assets/`, from the last answer (T39). */
   private files = new Map<string, string | null>()
   private videoFiles = new Map<string, string | null>()
@@ -228,13 +241,17 @@ export class PendingProposals {
     const key = [boardKey, this.version, ...words]
     if (this.shownKey && key.length === this.shownKey.length && key.every((k, i) => k === this.shownKey![i])) return
     this.shownKey = key
-    const next: PendingProposal[] = []
-    for (const p of proposals) {
-      // T42: a proposal is drawn once the words of every note its rows need are there.
-      if (p.items.some((i) => !i.outcome && notesOf(i, board).some((f) => this.wordsOf(f) === undefined))) continue
-      next.push(this.rowsOf(p, board))
-    }
-    this.show(next)
+    this.show(this.resolved(proposals, board).map(rowsOf))
+  }
+
+  /** The proposals worked out together on the board, each clear of what the ones before it add (`resolvePendingBatch`). */
+  private resolved(proposals: readonly Proposal[], board: BoardState): PendingResolution[] {
+    // T42: a proposal is drawn once the words of every note its rows need are there.
+    const ready = proposals.filter((p) => !p.items.some((i) => !i.outcome && notesOf(i, board).some((f) => this.wordsOf(f) === undefined)))
+    return resolvePendingBatch(board, ready, this.host.sizer, {
+      noteWords: this.noteWords, imageFiles: this.host.imageFiles(),
+      failed: (e) => console.error('Yuriful could not draw a proposal:', e),
+    }).proposals
   }
 
   /**
@@ -250,8 +267,8 @@ export class PendingProposals {
     const { board } = this.host.board()
     const undecided = p.items.filter((i) => !i.outcome)
     if (undecided.some((i) => notesOf(i, board).some((f) => this.wordsOf(f) === undefined))) return this.dropShown(id, ns)
-    const rows = undecided.length === 0 ? null : this.rowsOf(p, board)
-    this.show(this.shown.flatMap((x) => (x.proposal.id !== id ? [x] : rows ? [rows] : [])))
+    const now = undecided.length === 0 ? undefined : this.resolved(this.served.map((x) => this.effective(x)), board).find((x) => x.proposal.id === id)
+    this.show(this.shown.flatMap((x) => (x.proposal.id !== id ? [x] : now ? [rowsOf(now)] : [])))
   }
 
   /** Takes the rows `ns` of `id` out of what is shown, and nothing else. */
@@ -274,7 +291,7 @@ export class PendingProposals {
   }
 
   /** A proposal with the outcomes the tab keeps laid on it (T35), so a `#name` accepted here is seen as accepted. */
-  private effective(p: Proposal): Proposal {
+  private effective(p: ListedProposal): ListedProposal {
     const kept = this.kept.get(p.id)
     if (!kept || kept.size === 0) return p
     return {
@@ -295,25 +312,6 @@ export class PendingProposals {
 
   private noteWords = (file: string): string | null => this.wordsOf(file) ?? null
 
-  /** T31, T40: each undecided row's state; what the pending ones draw, resolved together on the real board. */
-  private rowsOf(p: Proposal, board: BoardState): PendingProposal {
-    const imageFiles = this.host.imageFiles()
-    const undecided = p.items.filter((i) => !i.outcome)
-    const statuses = new Map(undecided.map((i) => [i.n, statusOf(i, p, board, this.noteWords, imageFiles)]))
-    const pending = undecided.filter((i) => statuses.get(i.n)!.state === 'pending')
-    let k = 0
-    const resolved = new Map<number, ResolvedItem>()
-    try {
-      for (const r of resolveItems(pending, p, board, this.host.sizer, () => `pending-${p.id}-${++k}`, this.noteWords)) resolved.set(r.n, r)
-    } catch (e) {
-      console.error('Yuriful could not draw a proposal:', e)
-    }
-    const rows: PendingRow[] = undecided.map((i) => {
-      const r = statuses.get(i.n)!.state === 'pending' ? resolved.get(i.n) : undefined
-      return { n: i.n, status: statuses.get(i.n)!, ...(r && { resolved: r }) }
-    })
-    return { proposal: p, rows }
-  }
 
   // ---- fonts, images and notes the proposals need ------------------------------------------------
 
@@ -696,6 +694,10 @@ export class PendingProposals {
           // T35: Yuriful will not take these (decided elsewhere, or the proposal is gone): what it lists shows.
           for (const k of batch) k.dropped = true
           void this.ask()
+          const accepted = batch.map((k) => k.entry).filter((e) => e.state === 'accepted')
+          if (accepted.length === 0) return
+          if (a.error === 'superseded') this.host.acceptRefused?.(id, 'superseded')
+          else if (a.error === 'invalid-outcomes') void this.checkRefused(file, id, accepted)
         }
       },
       () => {
@@ -703,6 +705,38 @@ export class PendingProposals {
         /* T35: Yuriful could not be reached: kept, and sent again at the next ask */
       },
     )
+  }
+
+  /** Whether an Accept refused as decided is this tab's own, taken before with its answer lost, or somebody else's decision. */
+  private async checkRefused(file: string, id: string, accepted: readonly ProposalOutcomeEntry[]) {
+    const now = await this.host.api.find?.(file, id).catch(() => undefined)
+    if (this.disposed || !now) return
+    const own = accepted.every((e) => {
+      const outcome = now.items.find((i) => i.n === e.n)?.outcome
+      return outcome?.state === 'accepted' && outcome.made === e.made
+    })
+    if (!own) this.host.acceptRefused?.(id, 'decided')
+  }
+
+  /**
+   * Asks the folder about `id` right before the tab accepts it, so that a proposal replaced or decided a moment
+   * ago is not put on the board first. Null to go on, also when Yuriful cannot be reached: then the decision is
+   * kept and sent later, as ever.
+   */
+  async goneBeforeAccept(id: string, rows?: readonly number[]): Promise<'superseded' | 'decided' | null> {
+    const file = this.host.boardFile()
+    if (file === null || !this.host.api.find) return null
+    const now = await this.host.api.find(file, id).catch(() => undefined)
+    if (this.disposed || !now) return null
+    if (now.supersededBy !== undefined) {
+      await this.ask()
+      return 'superseded'
+    }
+    const decidedHere = this.kept.get(id)
+    const asked = now.items.filter((i) => (rows === undefined || rows.includes(i.n)) && !decidedHere?.has(i.n))
+    if (!asked.some((i) => i.outcome)) return null
+    await this.ask()
+    return asked.every((i) => i.outcome) ? 'decided' : null
   }
 
   /** At each answer of a list: forgets kept decisions Yuriful shows taken, and those it refused (T35). */

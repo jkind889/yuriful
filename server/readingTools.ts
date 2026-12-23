@@ -161,11 +161,20 @@ const ARGUMENTS = {
       '{ "kind": "words", "item": a text, "words": Markdown }, which replaces all of its words;',
       '{ "kind": "delete", "item": an image or a text };',
       '{ "kind": "caption", "image": …, "words": Markdown }.',
+      'With “supersedes”, { "kind": "reuse", "proposal": one of those ids, "n": the number of its frame, text, picture or video, "name"?: string, "place"?: placement } takes that addition over exactly as proposed. list_proposals with “review” gives the rows. Mix them freely with changes of your own.',
       'An addition may take "place" and "name". "place" is { "in": frame }, { "in": frame, "after": thing }, { "below": thing } or { "beside": thing }. Without a place or coordinates, Yuriful finds room. "name" lets a later change of the same proposal refer to it as "#name".',
       'In an arranged frame, "below" and "beside" an item both put the next item after it in order. "in" appends unless you give "after". Masonry deals new items to the shortest column at their turn.',
       'One proposal changes each thing once.',
     ].join(' '),
   },
+  supersedes: {
+    type: 'array',
+    what: 'a list of the ids of waiting proposals on this board',
+    schema: 'The ids of the waiting proposals on this board that this one combines and replaces. None of their changes may be decided yet. Once this one is stored they can no longer be accepted, even if the owner rejects it, so take over everything worth keeping.',
+  },
+  model: { type: 'string', what: 'the name of the model you run on', schema: 'The model you run on, as you know it, in up to 120 characters. The owner and other agents see it as your own word. Leave it out if you are unsure.' },
+  review: { type: 'boolean', what: 'true or false', schema: 'Give what is needed to compare several agents’ work. False when not given.' },
+  scope: { type: 'string', what: '“boards”, “stash” or “all”', schema: '“boards” (when not given) for pictures on boards, “stash” for captures waiting in Stash, or “all”.' },
   state: { type: 'string', what: '“pending” or “all”', schema: '“pending” (when not given) for the proposals with a change the owner has not decided yet, or “all”.' },
   id: { type: 'string', what: 'a request’s id, as list_requests gives it', schema: 'The request’s id, as list_requests gives it.' },
   words: {
@@ -267,7 +276,20 @@ interface ToolSpec {
 const str = (v: Given[ArgName]) => v as string
 
 /** The arguments that are lists of strings; every other list holds objects. */
-const STRING_LISTS: ReadonlySet<ArgName> = new Set(['items', 'choices', 'arrangements'])
+const STRING_LISTS: ReadonlySet<ArgName> = new Set(['items', 'choices', 'arrangements', 'supersedes'])
+
+/** The request a proposal is one answer of several to, in the tools where `request` is not the owner's brief. */
+const ALTERNATIVE_TO = {
+  what: 'the id of an open request on this board, as list_requests gives it',
+  schema: 'The id of an open request on this board that this is one alternative for, as list_requests gives it. Several agents may each propose one, also when another agent has claimed the request. It neither claims nor answers it.',
+}
+
+/** What a draft says of other proposals, for the tools that take a draft. */
+const tiesGiven = (g: Given) => ({ ...(g.supersedes !== undefined && { supersedes: g.supersedes as string[] }), ...(g.request !== undefined && { request: str(g.request) }) })
+const scopeGiven = (g: Given) => (g.scope !== undefined ? { scope: str(g.scope) } : {})
+const scopeCheck = (tool: string, scopes: readonly string[]) => (g: Given) =>
+  g.scope === undefined || scopes.includes(str(g.scope)) ? null : `“scope” of ${tool} must be ${scopes.map((s) => `“${s}”`).join(' or ')}.`
+const IMAGE_SCOPES = ['boards', 'stash', 'all']
 
 /** The wording of a stash item's id in the stash tools. */
 const STASH_ID = { what: 'a stash item’s id, as list_stash gives it', schema: 'The stash item’s id, as list_stash gives it.' }
@@ -336,29 +358,35 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'preview_proposal',
-    lead: `First call with board alone to inspect the saved board. Then pass board and the exact changes to see an overview and a close view of the numbered changes. This gives you a one-time 30-minute pass for propose_changes or follow_up. If the board changes, start again. Pictures stay in memory during preview. Needs Yuriful running on the folder.`,
+    lead: `First call with board alone to inspect the saved board. Then pass board and the exact changes to see an overview and a close view of the numbered changes. This gives you a one-time 30-minute pass for propose_changes or follow_up. If the board changes, start again. Additions are placed clear of what other waiting proposals would add. If one of those arrives or is decided before you submit, preview again. Pictures stay in memory during preview. Needs Yuriful running on the folder.`,
     args: ['board'],
-    optional: ['changes'],
+    optional: ['changes', 'supersedes', 'request'],
     readOnly: true,
     openWorld: false,
-    proposal: (folder, g, context) => previewProposal(folder, { board: str(g.board), changes: g.changes as unknown[] | undefined }, context),
+    words: { request: ALTERNATIVE_TO },
+    check: (g) => (g.changes === undefined && (g.supersedes !== undefined || g.request !== undefined) ? 'preview_proposal needs “changes” with “supersedes” or “request”.' : null),
+    proposal: (folder, g, context) => previewProposal(folder, { board: str(g.board), changes: g.changes as unknown[] | undefined, ...tiesGiven(g) }, context),
   },
   {
     name: 'propose_changes',
-    lead: `Proposes changes to a board. First get a one-time 30-minute pass from preview_proposal for these exact changes on the current board. By default, nothing changes until the owner accepts. On agent-created boards with Allow direct edits enabled, eligible changes apply immediately, including to items the owner edited. File-backed notes and changes sent while a tab is busy wait for approval. Give one line saying why and a list of changes. ${localProposal} Needs Yuriful running on the folder. Returns the proposal’s id and each change’s number, or the reasons for refusal.`,
+    lead: `Proposes changes to a board. First get a one-time 30-minute pass from preview_proposal for these exact changes on the current board. By default, nothing changes until the owner accepts. On agent-created boards with Allow direct edits enabled, eligible changes apply immediately, including to items the owner edited. File-backed notes, changes sent while a tab is busy and any proposal with supersedes or request wait for approval. To combine several agents’ proposals into one, name them in supersedes, take over their additions with reuse and add changes of your own. Give the same supersedes and request as in the preview. Give one line saying why and a list of changes. ${localProposal} Needs Yuriful running on the folder. Returns the proposal’s id and each change’s number, or the reasons for refusal.`,
     args: ['board', 'reason', 'changes'],
+    optional: ['supersedes', 'request', 'model'],
     readOnly: false,
     openWorld: false,
-    proposal: (folder, g, context) => proposeChanges(folder, { board: str(g.board), reason: str(g.reason), changes: g.changes as unknown[] }, context),
+    words: { request: ALTERNATIVE_TO },
+    proposal: (folder, g, context) => proposeChanges(folder, {
+      board: str(g.board), reason: str(g.reason), changes: g.changes as unknown[], ...tiesGiven(g), ...(g.model !== undefined && { model: str(g.model) }),
+    }, context),
   },
   {
     name: 'list_proposals',
-    lead: 'Lists the proposals on a board, or on every board when none is named, read from the folder whether or not Yuriful is running: each with who made it, when, its run and its reason, and each change with its number and its state now: pending, accepted, rejected, or out of date with the reason why (the board changed since). Pending ones only, unless state is “all”.',
+    lead: 'Lists the proposals on a board, or on every board when none is named, read from the folder whether or not Yuriful is running: each with who made it, when, its run and its reason, and each change with its number and its state now: pending, accepted, rejected, or out of date with the reason why (the board changed since). Pending ones only, unless state is “all”, which also gives the ones that were combined into another. With review, each also gives its model, preview checks and warnings, the request it is for, what it replaced and from whom, its Stash captures and the rows a combined proposal can take over.',
     args: [],
-    optional: ['board', 'state'],
+    optional: ['board', 'state', 'review'],
     readOnly: true,
     openWorld: false,
-    proposal: (folder, g) => listProposals(folder, { ...(g.board !== undefined && { board: str(g.board) }), ...(g.state !== undefined && { state: str(g.state) }) }),
+    proposal: (folder, g) => listProposals(folder, { ...(g.board !== undefined && { board: str(g.board) }), ...(g.state !== undefined && { state: str(g.state) }), ...(g.review === true && { review: true }) }),
   },
   {
     name: 'follow_up',
@@ -418,12 +446,12 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'list_requests',
-    lead: 'Lists agent requests from the owner about a frame, a selection or part of a picture for agents, on a board or on every board when none is named: each with its id, its board, what it is about, the owner’s words and which agent has claimed it, if any. Claim one with claim_request before answering it. Needs Yuriful running on the folder.',
+    lead: 'Lists agent requests from the owner about a frame, a selection or part of a picture for agents, on a board or on every board when none is named: each with its id, its board, what it is about, the owner’s words and which agent has claimed it, if any. Claim one with claim_request before answering it. With review, each also gives the proposals agents made for it and what became of them, and the agents’ own questions that still wait for the owner are listed too. Needs Yuriful running on the folder.',
     args: [],
-    optional: ['board'],
+    optional: ['board', 'review'],
     readOnly: true,
     openWorld: false,
-    proposal: (folder, g, context) => agentRequest(folder, { action: 'list', ...boardIfGiven(g) }, context),
+    proposal: (folder, g, context) => agentRequest(folder, { action: 'list', ...boardIfGiven(g), ...(g.review === true && { review: true }) }, context),
   },
   {
     name: 'claim_request',
@@ -451,36 +479,46 @@ const SPECS: readonly ToolSpec[] = [
     name: 'ask_question',
     lead: 'Posts a question for the owner beside the frames or items you are unsure about, with the choices they can answer from. The question is kept beside the board, not on it: the saved board stays unchanged. list_replies gives you the owner’s answer the next time you ask. Needs Yuriful running on the folder.',
     args: ['board', 'items', 'words', 'choices'],
+    optional: ['proposal', 'model'],
     readOnly: false,
     openWorld: false,
+    words: { proposal: { what: 'the id of a waiting proposal on this board', schema: 'The waiting proposal on this board the question is about: one of your own or one that combines several. Asking the same thing about it again gives the same card.' } },
     proposal: (folder, g, context) =>
-      agentRequest(folder, { action: 'ask', board: str(g.board), items: g.items as string[], words: str(g.words), choices: g.choices as string[] }, context),
+      agentRequest(folder, {
+        action: 'ask', board: str(g.board), items: g.items as string[], words: str(g.words), choices: g.choices as string[],
+        ...(g.proposal !== undefined && { proposal: str(g.proposal) }), ...(g.model !== undefined && { model: str(g.model) }),
+      }, context),
   },
   {
     name: 'list_replies',
-    lead: 'Gives the owner’s answers to the questions you posted with ask_question, on a board or on every board when none is named. Needs Yuriful running on the folder.',
+    lead: 'Gives the owner’s answers to the questions you posted with ask_question, on a board or on every board when none is named. With scope “all”, gives the answers to every agent’s questions, each with who asked, the question and its choices. Needs Yuriful running on the folder.',
     args: [],
-    optional: ['board'],
+    optional: ['board', 'scope'],
     readOnly: true,
     openWorld: false,
-    proposal: (folder, g, context) => agentRequest(folder, { action: 'replies', ...boardIfGiven(g) }, context),
+    words: { scope: { what: '“mine” or “all”', schema: '“mine” (when not given) for the answers to your own questions, or “all” for every agent’s.' } },
+    check: scopeCheck('list_replies', ['mine', 'all']),
+    proposal: (folder, g, context) => agentRequest(folder, { action: 'replies', ...boardIfGiven(g), ...scopeGiven(g) }, context),
   },
   {
     name: 'list_undescribed',
     lead: 'Tells whether the owner has a standing request for image descriptions, and how many pictures and videos with stills are waiting for one and free to claim. Claim some with claim_images before describing them. Needs Yuriful running on the folder.',
     args: [],
+    optional: ['scope'],
     readOnly: true,
     openWorld: false,
-    proposal: (folder, _g, context) => agentImages(folder, { action: 'list' }, context),
+    check: scopeCheck('list_undescribed', IMAGE_SCOPES),
+    proposal: (folder, g, context) => agentImages(folder, { action: 'list', ...scopeGiven(g) }, context),
   },
   {
     name: 'claim_images',
     lead: `Claims a batch of images and videos waiting for a description for 15 minutes, so that other agents leave them to you: ${IMAGE_CLAIM.default} unless limit says otherwise, at most ${IMAGE_CLAIM.max}. ${localClaim} Describe each with describe_image. The saved boards stay unchanged. Needs Yuriful running on the folder.`,
     args: [],
-    optional: ['limit'],
+    optional: ['limit', 'scope'],
     readOnly: false,
     openWorld: false,
-    proposal: (folder, g, context) => agentImages(folder, { action: 'claim', ...(typeof g.limit === 'number' && { limit: g.limit }) }, context),
+    check: scopeCheck('claim_images', IMAGE_SCOPES),
+    proposal: (folder, g, context) => agentImages(folder, { action: 'claim', ...scopeGiven(g), ...(typeof g.limit === 'number' && { limit: g.limit }) }, context),
   },
   {
     name: 'describe_image',
@@ -492,15 +530,25 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'find_similar',
-    lead: 'Lists the pictures across all boards that look like a picture on a board, closest first, each with its board and its anchor (^id). Needs Yuriful running on the folder.',
-    args: ['board', 'item'],
+    lead: 'Lists the pictures across all boards that look like a picture, closest first, each with its board and its anchor (^id). Name the picture by board and item, or by asset alone, which also finds one in Stash. Needs Yuriful running on the folder.',
+    args: [],
+    optional: ['board', 'item', 'asset', 'scope'],
     readOnly: true,
     openWorld: false,
-    proposal: (folder, g, context) => agentImages(folder, { action: 'similar', board: str(g.board), item: str(g.item) }, context),
+    words: { asset: { what: 'a picture’s asset, as claim_images or list_stash gives it', schema: 'The picture’s asset, as claim_images or list_stash gives it, instead of board and item.' } },
+    check: (g) => {
+      if (g.asset !== undefined && (g.board !== undefined || g.item !== undefined)) return 'find_similar takes “board” and “item”, or “asset” alone.'
+      const missing = g.asset !== undefined ? undefined : (['board', 'item'] as const).find((a) => g[a] === undefined)
+      if (missing) return `find_similar needs “${missing}”: ${ARGUMENTS[missing].what}.`
+      return scopeCheck('find_similar', IMAGE_SCOPES)(g)
+    },
+    proposal: (folder, g, context) => agentImages(folder, {
+      action: 'similar', ...(g.asset !== undefined ? { asset: str(g.asset) } : { board: str(g.board), item: str(g.item) }), ...scopeGiven(g),
+    }, context),
   },
   {
     name: 'list_stash',
-    lead: 'Lists unplaced captures in Stash with their ids, groups, sources, times and content. Imports new files from stash/ and fetches public previews for web links it finds there. Needs Yuriful running on the folder.',
+    lead: 'Lists unplaced captures in Stash with their ids, groups, sources, times and content, and for a picture or video its asset, its description and who is describing it now. Names the waiting proposals that would place each one. A capture another agent is describing can still be sorted and proposed. Imports new files from stash/ and fetches public previews for web links it finds there. Needs Yuriful running on the folder.',
     args: [],
     readOnly: false,
     openWorld: true,
@@ -535,12 +583,12 @@ const SPECS: readonly ToolSpec[] = [
     name: 'propose_capture',
     lead: 'Suggests placing a capture on a board, optionally in a named frame. The capture stays in Stash until the owner accepts. Videos use their saved poster and keyframes or generate them during preview. Needs Yuriful running on the folder.',
     args: ['id', 'board'],
-    optional: ['frame', 'reason'],
+    optional: ['frame', 'reason', 'request', 'model'],
     readOnly: false,
     openWorld: false,
-    words: { id: STASH_ID, reason: { what: 'one line of at most 200 characters saying why', schema: 'Why it belongs there, in one line of at most 200 characters. The owner reads it beside the proposal.' } },
+    words: { id: STASH_ID, request: ALTERNATIVE_TO, reason: { what: 'one line of at most 200 characters saying why', schema: 'Why it belongs there, in one line of at most 200 characters. The owner reads it beside the proposal.' } },
     proposal: (folder, g, context) =>
-      agentInbox(folder, { action: 'propose', id: str(g.id), board: str(g.board), ...(g.frame !== undefined && { frame: str(g.frame) }), ...(g.reason !== undefined && { reason: str(g.reason) }) }, context),
+      agentInbox(folder, { action: 'propose', id: str(g.id), board: str(g.board), ...(g.frame !== undefined && { frame: str(g.frame) }), ...(g.reason !== undefined && { reason: str(g.reason) }), ...(g.request !== undefined && { request: str(g.request) }), ...(g.model !== undefined && { model: str(g.model) }) }, context),
   },
 ]
 

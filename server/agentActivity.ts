@@ -1,5 +1,6 @@
 import type { AgentInboxAnswer } from '../src/persistence/vaultApi.ts'
-import { isPending, readProposals } from './proposals.ts'
+import { isWaiting } from '../src/model/proposals/index.ts'
+import { readListed } from './proposals.ts'
 import { readBoardRequests } from './requests.ts'
 import type { Vault } from './vault.ts'
 
@@ -13,8 +14,8 @@ export async function agentInbox(vault: Vault): Promise<AgentInboxAnswer> {
       const { agent, request, at } = row.origin
       inbox.boards.push({ ...board, agent, request, at })
     }
-    for (const p of readProposals(vault.folder, row.id)) {
-      if (!isPending(p)) continue
+    for (const p of readListed(vault.folder, row.id)) {
+      if (!isWaiting(p)) continue
       inbox.proposals.push({
         ...board, proposalId: p.id, agent: p.author.name, reason: p.reason,
         waiting: p.items.filter(item => !item.outcome).length, at: p.at,

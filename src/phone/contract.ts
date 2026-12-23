@@ -75,6 +75,8 @@ export type PhoneDecision =
       kind: 'proposal'
       id: string
       agent: string
+      /** The proposals this one took the place of, when it was combined from several. */
+      replaces?: string[]
       /** The agent's own reason. */
       reason: string
       changes: PhoneChange[]

@@ -91,6 +91,22 @@ describe('DecisionSheet', () => {
     })
   }
 
+  it('stays without its buttons when another proposal takes its place, and leads to that one', async () => {
+    renderSheet({ decisions: [proposal1, question1], current: 'p1' })
+    await settleGuard()
+    const both: PhoneDecision = { ...proposal1, id: 'p9', reason: 'Both ideas', replaces: ['p1', 'p2'] }
+    renderSheet({ decisions: [question1, both], current: 'p1' })
+    expect(host.querySelector('h2')?.textContent).toBe(proposal1.reason)
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('This was combined into another proposal.')
+    expect([buttonByText('Accept'), buttonByText('Reject')]).toEqual([undefined, undefined])
+    expect(onShow).not.toHaveBeenCalled()
+    act(() => buttonByText('Next')!.click())
+    expect(onShow).toHaveBeenCalledWith('p9')
+    renderSheet({ decisions: [question1, both], current: 'p9' })
+    expect(host.querySelector('.decide-byline')?.textContent).toContain('Combined 2 proposals')
+    expect(buttonByText('Accept')).toBeDefined()
+  })
+
   it('shows agent, position, heading, changes, warnings, and navigates with Previous/Next', () => {
     renderSheet({ decisions: [proposal1, proposal2], current: 'p1' })
 

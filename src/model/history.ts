@@ -83,6 +83,11 @@ export class History<T> {
     return this.current
   }
 
+  /** Drops what Redo would bring back. For a step undone because it should never have been made. */
+  forgetRedo(): void {
+    this.stack.length = this.index + 1
+  }
+
   /**
    * Rewrites every entry, the current one included, with `fn` (which must return the entry itself when
    * it changes nothing). For a change made outside the history that every step must keep: a note

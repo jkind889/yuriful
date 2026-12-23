@@ -18,8 +18,8 @@ import http from 'node:http'
 import path from 'node:path'
 import { referencedAssetIds } from '../src/model/doc.ts'
 import { newId } from '../src/model/id.ts'
-import { itemWords, proposedWords, readDraft, statusOf } from '../src/model/proposals/index.ts'
-import type { DraftImage, DraftVideo, ItemStatus, Proposal } from '../src/model/proposals/index.ts'
+import { isWaiting, itemWords, placementRows, proposedWords, readDraft, statusOf } from '../src/model/proposals/index.ts'
+import type { DraftImage, DraftVideo, ItemStatus, ListedProposal, Proposal } from '../src/model/proposals/index.ts'
 import { escapeWords } from '../src/model/reading/blocksToMarkdown.ts'
 import { titleOf } from '../src/model/reading/boardToMarkdown.ts'
 import { utc } from '../src/model/reading/readingViews.ts'
@@ -41,7 +41,8 @@ import { headerAgent } from './liveReading.ts'
 import type { LiveAnswer } from './liveReading.ts'
 import { findRunningVault } from './local.ts'
 import { readSafeNoteFile, realNotesFolder } from './notes.ts'
-import { draftContextOf, isPending, readProposals, reasonRefusal } from './proposals.ts'
+import { confirmImages, confirmVideos, draftContextOf, readCollection, readListed, reasonRefusal, tiesRefusal } from './proposals.ts'
+import { captureOf, linkDraft, type LinkedDraft } from './draftLinks.ts'
 import { Refusal, checkFolder, chooseBoard, readableBoards } from './readingFolder.ts'
 
 /** Who proposes: the agent's client as its header names it (absent: `Agent`), and the run of its session (absent: one of its own). */
@@ -190,10 +191,29 @@ export async function readVideos(changes: readonly unknown[], who: Proposer = {}
   return videos
 }
 
+/** What a draft says of other proposals and of a request. */
+interface Ties {
+  supersedes?: string[]
+  request?: string
+}
+
+const tiesOf = ({ supersedes, request }: Ties): Ties => ({ ...(supersedes !== undefined && { supersedes }), ...(request !== undefined && { request }) })
+
+/** The proposals and the request a draft names, looked up in the folder. Yuriful looks again when it takes the draft. */
+function linkedOf(folder: string, boardId: string, given: Ties & { changes: readonly unknown[] }): LinkedDraft {
+  const refused = tiesRefusal(given)
+  if (refused !== null) throw new Refusal(refused)
+  const links = linkDraft(folder, boardId, given, readCollection(folder, boardId))
+  if (!links.ok) throw new Refusal('refusals' in links.refused ? links.refused.refusals.join('\n') : links.refused.detail)
+  return links.linked
+}
+
 /** The changes checked against the board as saved, with `images` standing for the image files; throws every refusal as one. */
-function checkDraft(folder: string, doc: BoardDoc, changes: readonly unknown[], images: ReadonlyMap<string, DraftImage>, videos: LocalVideo[]): void {
+function checkDraft(folder: string, doc: BoardDoc, linked: LinkedDraft, images: ReadonlyMap<string, DraftImage>, videos: LocalVideo[]): void {
   const pending = new Map<string, DraftVideo>(videos.map(v => [v.file, { asset: 'not-stored-yet', posterAsset: 'pending-poster', width: 1, height: 1 }]))
-  const read = readDraft(changes, draftContextOf(folder, doc, images, pending))
+  for (const [file, video] of confirmVideos(folder, linked.videos)) pending.set(file, video)
+  const context = draftContextOf(folder, doc, new Map([...images, ...confirmImages(folder, linked.images)]), pending)
+  const read = readDraft(linked.changes, { ...context, literalRows: linked.literalRows })
   if (!read.ok) throw new Refusal(read.refusals.join('\n'))
 }
 
@@ -222,13 +242,14 @@ export function formatChecks(refusals: unknown, warnings: unknown, proposal: boo
   return lines.join('\n')
 }
 
-export async function previewProposal(folder: string, given: { board: string; changes?: readonly unknown[] }, who: Proposer = {}): Promise<LiveAnswer> {
+export async function previewProposal(folder: string, given: { board: string; changes?: readonly unknown[] } & Ties, who: Proposer = {}): Promise<LiveAnswer> {
   try {
     checkFolder(folder)
     const board = await chooseBoard(folder, given.board)
     const running = await findRunningVault(folder)
     if (!running) throw new Refusal('Start Yuriful on this folder to preview changes.')
     const changes = given.changes ?? []
+    if (!changes.length && (given.supersedes || given.request !== undefined)) throw new Refusal('Give the changes that go with “supersedes” or “request”.')
     const { good, refused } = readImages(changes, who)
     if (refused.size) throw new Refusal([...refused.values()].join('\n'))
     if (good.reduce((sum, g) => sum + g.bytes.length, 0) > 128 * 1024 * 1024) throw new Refusal('Preview up to 128 MB of pictures at a time.')
@@ -243,7 +264,7 @@ export async function previewProposal(folder: string, given: { board: string; ch
         if (!json.ok || typeof json.id !== 'string') throw new Refusal(String(json.detail ?? 'Could not stage the video.'))
         videos.push({ file: video.file, name: video.name, previewVideoId: json.id })
       }
-      reply = await ask(running, 'POST', `/api/boards/${encodeURIComponent(board.file)}/preview-proposal`, JSON.stringify({ changes, assets, videos }), 'application/json', who.agent)
+      reply = await ask(running, 'POST', `/api/boards/${encodeURIComponent(board.file)}/preview-proposal`, JSON.stringify({ changes, assets, videos, ...tiesOf(given) }), 'application/json', who.agent)
     } catch (e) {
       await Promise.all(videos.map(v => ask(running, 'DELETE', `/api/preview/video/${encodeURIComponent(v.previewVideoId)}`, '', 'application/json', who.agent).catch(() => null)))
       throw e
@@ -262,14 +283,17 @@ export async function previewProposal(folder: string, given: { board: string; ch
     const checks = formatChecks(result.refusals, result.warnings, true)
     if (result.error === 'check-failed') return { ok: false, sentence: checks, stills }
     if (!result.close) throw new Refusal('Yuriful could not draw the close view.')
-    const text = 'Review the numbered changes. Submit them once within 30 minutes, before the board changes.'
+    const kept = typeof result.waiting !== 'number' ? '' : ` They are placed clear of what ${result.waiting === 1 ? '1 other waiting proposal' : `${result.waiting} other waiting proposals`} would add, which the pictures leave out.`
+    const text = `Review the numbered changes.${kept} Submit them once within 30 minutes, before the board changes.`
     return { ok: true, text: checks ? text + '\n' + checks : text, stills }
   } catch (e) {
     return { ok: false, sentence: e instanceof Error ? e.message : 'Yuriful could not preview this proposal.' }
   }
 }
 
-async function propose(folder: string, given: { board: string; reason: string; changes: readonly unknown[] }, who: Proposer, followUp: boolean): Promise<string> {
+type Proposed = { board: string; reason: string; changes: readonly unknown[]; model?: string } & Ties
+
+async function propose(folder: string, given: Proposed, who: Proposer, followUp: boolean): Promise<string> {
   checkFolder(folder)
   const reasonRefused = reasonRefusal(given.reason)
   if (reasonRefused !== null) throw new Refusal(reasonRefused)
@@ -277,6 +301,7 @@ async function propose(folder: string, given: { board: string; reason: string; c
   const running = await findRunningVault(folder)
   if (!running) throw notRunning(folder)
 
+  const linked = linkedOf(folder, board.id, given)
   // T23: every image is read and judged first, and the whole draft checked, before anything is uploaded.
   const { good, refused } = readImages(given.changes, who)
   const standIns = (over: ReadonlyMap<string, string> = new Map()) =>
@@ -285,12 +310,12 @@ async function propose(folder: string, given: { board: string; reason: string; c
       ...[...refused].map(([file, refusal]): [string, DraftImage] => [file, { refusal }]),
     ])
   const videos = await readVideos(given.changes, who)
-  checkDraft(folder, board.doc, given.changes, standIns(), videos)
+  checkDraft(folder, board.doc, linked, standIns(), videos)
 
   if (good.length || videos.length) {
     const hashes = new Map(good.map(g => [g.file, proposalImageHash(g.bytes, canonicalImageName(g.name ?? path.basename(g.file), g.info.type))]))
     for (const video of videos) hashes.set(video.file, video.hash)
-    await checkBeforeUpload(running, who.agent, proposalChangesFingerprint(given.changes, hashes), board.file)
+    await checkBeforeUpload(running, who.agent, proposalChangesFingerprint(given.changes, hashes, { supersedes: given.supersedes, request: linked.request, rows: linked.rows }), board.file)
   }
 
   // The largest goes first: if the server finds it too large, nothing has been stored, and the limit it names judges the rest.
@@ -308,7 +333,7 @@ async function propose(folder: string, given: { board: string; reason: string; c
       if (answer.status === 413) {
         const limit = typeof answer.json.limit === 'number' ? answer.json.limit : body.length - 1
         const over = new Map(good.filter((g) => uploadBody(g, ids.get(g.file)!).length > limit).map((g) => [g.file, `${g.file} is larger than the ${bytesWords(limit)} an image can be.`]))
-        checkDraft(folder, board.doc, given.changes, standIns(over), videos)
+        checkDraft(folder, board.doc, linked, standIns(over), videos)
         throw new Refusal(`${image.file} is larger than the ${bytesWords(limit)} an image can be.`)
       }
       if (answer.json.ok !== true) throw new Refusal(`${image.file} could not be stored: ${typeof answer.json.detail === 'string' ? answer.json.detail : `Yuriful answered ${answer.status}.`}`)
@@ -323,7 +348,7 @@ async function propose(folder: string, given: { board: string; reason: string; c
       uploadedIds.push(asset)
       uploaded.set(video.file, { asset })
     }
-    const draft = { ...(uploaded.size && { videos: Object.fromEntries(uploaded) }), reason: given.reason, changes: given.changes, ...(who.run !== undefined && { run: who.run }), ...(stored.size > 0 && { images: Object.fromEntries(stored) }) }
+    const draft = { ...(uploaded.size && { videos: Object.fromEntries(uploaded) }), reason: given.reason, changes: given.changes, ...tiesOf(given), ...(given.model !== undefined && { model: given.model }), ...(who.run !== undefined && { run: who.run }), ...(stored.size > 0 && { images: Object.fromEntries(stored) }) }
     const answer = await ask(running, 'POST', `/api/boards/${encodeURIComponent(board.file)}/proposals${followUp ? `?followUp=${encodeURIComponent(board.id)}` : ''}`, JSON.stringify(draft), 'application/json', who.agent)
     if (answer === null) throw notRunning(folder)
     const json = answer.json as ProposalDraftAnswer
@@ -346,7 +371,7 @@ async function propose(folder: string, given: { board: string; reason: string; c
  * A31: an agent's draft proposed on a board of the folder through the running Yuriful: the answer
  * naming the proposal and each item's number, or every sentence that refuses it. Never throws.
  */
-export async function proposeChanges(folder: string, given: { board: string; reason: string; changes: readonly unknown[] }, who: Proposer = {}, followUp = false): Promise<LiveAnswer> {
+export async function proposeChanges(folder: string, given: Proposed, who: Proposer = {}, followUp = false): Promise<LiveAnswer> {
   try {
     return { ok: true, text: await propose(folder, given, who, followUp) }
   } catch (e) {
@@ -356,17 +381,37 @@ export async function proposeChanges(folder: string, given: { board: string; rea
 
 // ---- Listing (A32, A35, P2, T24) ---------------------------------------------------------------------
 
-function proposalLines(p: Proposal, doc: BoardDoc, noteWords: (file: string) => string | null, imageFiles: ReadonlyMap<string, string | null>, depth: string): string[] {
-  const out = [`${depth} Proposal ${p.id}`, '', `From ${p.author.name} at ${utc(p.at)}, run ${p.run}.`, `Reason: ${p.reason}`, '']
+/** What a reviewing agent needs to weigh a proposal against others and to take rows from it. */
+function reviewLines(p: ListedProposal): string[] {
+  const captures = p.items.flatMap((item) => captureOf(p, item.n) ?? [])
+  const rows = isWaiting(p) && p.items.every((item) => !item.outcome) ? placementRows(p) : []
+  return [
+    ...(p.model ? [`Model, as it names itself: ${p.model}`] : []),
+    `Preview checks: ${p.checks ? `passed at ${utc(p.checks.at)}` : 'not recorded'}`,
+    ...(p.warnings ? ['Warnings:', ...p.warnings.map((w) => `- ${w}`)] : []),
+    ...(p.request !== undefined ? [`For request: ${p.request}`] : []),
+    ...(p.supersedes ? [`Supersedes: ${p.supersedes.join(', ')}`] : []),
+    ...(p.contributors ?? []).map((c) => `- ${c.id}, from ${c.agent}${c.model ? `, ${c.model}` : ''}, run ${c.run}`),
+    ...captures.map((c) => `Change ${c.n} places Stash capture ${c.id}.`),
+    ...(rows.length > 0 ? [`To take a row into a combined proposal: ${rows.map((r) => JSON.stringify({ kind: 'reuse', proposal: p.id, n: r.n })).join(' ')}`] : []),
+  ]
+}
+
+function proposalLines(p: ListedProposal, doc: BoardDoc, noteWords: (file: string) => string | null, imageFiles: ReadonlyMap<string, string | null>, depth: string, review: boolean): string[] {
+  const out = [
+    `${depth} Proposal ${p.id}`, '', `From ${p.author.name} at ${utc(p.at)}, run ${p.run}.`, `Reason: ${p.reason}`,
+    ...(p.supersededBy ? [`Combined into proposal ${p.supersededBy}.`] : []), ...(review ? reviewLines(p) : []), '',
+  ]
   for (const item of p.items) {
-    out.push(`- ${item.n}: ${itemWords(item)}: ${stateWords(statusOf(item, p, doc, noteWords, imageFiles))}`)
+    const status = p.supersededBy && !item.outcome ? 'superseded' : stateWords(statusOf(item, p, doc, noteWords, imageFiles))
+    out.push(`- ${item.n}: ${itemWords(item)}: ${status}`)
     const words = proposedWords(item)
     if (words !== undefined) out.push('  Proposed words:', ...words.replace(/\r\n|\r/g, '\n').split('\n').map((line) => `    ${line}`))
   }
   return out
 }
 
-async function listing(folder: string, given: { board?: string; state?: string }): Promise<string> {
+async function listing(folder: string, given: { board?: string; state?: string; review?: boolean }): Promise<string> {
   checkFolder(folder)
   const state = given.state ?? 'pending'
   if (state !== 'pending' && state !== 'all') throw new Refusal(`The state is “pending” or “all”, not “${state}”.`)
@@ -379,11 +424,11 @@ async function listing(folder: string, given: { board?: string; state?: string }
 
   const sections: string[][] = []
   for (const board of boards) {
-    const proposals = readProposals(folder, board.id).filter((p) => state === 'all' || isPending(p))
+    const proposals = readListed(folder, board.id).filter((p) => state === 'all' || isWaiting(p))
     if (proposals.length === 0) continue
     const imageFiles = findImageFiles(referencedAssetIds(board.doc.objects), assets)
     const depth = given.board === undefined ? '###' : '##'
-    sections.push([...(given.board === undefined ? [`## ${named(board)}`, ''] : []), ...proposals.flatMap((p) => [...proposalLines(p, board.doc, noteWords, imageFiles, depth), ''])])
+    sections.push([...(given.board === undefined ? [`## ${named(board)}`, ''] : []), ...proposals.flatMap((p) => [...proposalLines(p, board.doc, noteWords, imageFiles, depth, given.review === true), ''])])
   }
   const heading = `# Proposals${waiting ? ' waiting' : ''}${given.board === undefined ? '' : ` on ${named(boards[0]!)}`}`
   if (sections.length === 0) {
@@ -397,9 +442,10 @@ async function listing(folder: string, given: { board?: string; state?: string }
  * A32, T24: the proposals of one board, or of every board, read from the folder whether or not
  * Yuriful is running: each with its author, time, run and reason, and each item with its state on the
  * board as saved. `state`: `pending` (when not given) keeps the proposals with an item still to decide.
+ * `review` adds where each came from, what its preview found and how its rows can be taken over.
  * Writes nothing. Never throws.
  */
-export async function listProposals(folder: string, given: { board?: string; state?: string } = {}): Promise<LiveAnswer> {
+export async function listProposals(folder: string, given: { board?: string; state?: string; review?: boolean } = {}): Promise<LiveAnswer> {
   try {
     return { ok: true, text: await listing(folder, given) }
   } catch (e) {

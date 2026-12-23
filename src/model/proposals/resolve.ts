@@ -7,12 +7,13 @@ import { noteDocToBlocks, readNoteMarkdown } from '../notes/index.ts'
 import type { BoardState } from '../ops.ts'
 import { blocksOfText } from '../reading/blocksToMarkdown.ts'
 import { contentOfBlocks } from '../textDoc.ts'
-import type { FrameRecord, ImageRecord, TextRecord, VideoRecord } from '../types.ts'
+import type { FrameRecord, ImageRecord, ObjectRecord, TextRecord, VideoRecord } from '../types.ts'
 import type { Point, Rect, Size } from '../viewport.ts'
 import { fitImageScale } from '../viewport.ts'
 import { PLACE_GAP, placeAnywhere, placeBelow, placeBeside, placeInFrame, wireEdges } from './placement.ts'
 import type { Sizer } from './placement.ts'
 import { Scene } from './scene.ts'
+import type { Shadow } from './scene.ts'
 import {
   NEW_TEXT_FONT_SIZE,
   additionName,
@@ -74,12 +75,15 @@ type Target =
   | { kind: 'fallback'; name: string }
   | { kind: 'unavailable' }
 
+/** Makes the id of a new record. `row`: the change whose own card or frame it is; not given for a caption or a wire. */
+export type NewId = (row?: number) => string
+
 interface Context {
   proposal: Proposal
   /** The board as it was before any row. */
   board: BoardState
   scene: Scene
-  newId: () => string
+  newId: NewId
   noteWords?: (file: string) => string | null
   /** Each pending addition resolved so far, by `#name`. */
   made: Map<string, string>
@@ -270,10 +274,11 @@ function resolveAddText(ctx: Context, item: Extract<ProposalItem, { kind: 'add-t
     }
     blocks = noteDocToBlocks(readNoteMarkdown(typeof fileWords === 'string' ? fileWords : ''), item.font)
   } else {
-    blocks = ctx.proposal.literalCapture ? blocksOfText({ text: item.words! }) : cardBlocks(item.words!, item.font, ctx.scene.frames)
+    const literal = ctx.proposal.literalCapture || ctx.proposal.captures?.some((c) => c.n === item.n && c.literal)
+    blocks = literal ? blocksOfText({ text: item.words! }) : cardBlocks(item.words!, item.font, ctx.scene.frames)
   }
   const draft: TextRecord = {
-    id: ctx.newId(), type: 'text', fontSize, width: roundPositive(width), angle: 0, left: 0, top: 0,
+    id: ctx.newId(item.n), type: 'text', fontSize, width: roundPositive(width), angle: 0, left: 0, top: 0,
     ...contentOfBlocks(blocks, { font: item.font, color: item.color, align: item.align === 'left' ? undefined : item.align }),
     ...(surface && { surface }),
     ...(item.background && item.background !== 'transparent' && { captionBackground: item.background }),
@@ -306,7 +311,7 @@ function mediaGeometry(ctx: Context, item: AddImageItem | AddVideoItem) {
     const inside = frame ? frame.right - frame.left - 2 * PLACE_GAP : Infinity
     if (inside > 0 && source.width * scale > inside) scale = inside / source.width
   }
-  return { id: ctx.newId(), assetId: item.asset, left: 0, top: 0, angle: 0, scaleX: scale, scaleY: scale, sourceWidth: source.width, sourceHeight: source.height }
+  return { id: ctx.newId(item.n), assetId: item.asset, left: 0, top: 0, angle: 0, scaleX: scale, scaleY: scale, sourceWidth: source.width, sourceHeight: source.height }
 }
 
 function placeMedia<T extends MediaRecord>(ctx: Context, item: AddImageItem | AddVideoItem, media: T) {
@@ -354,7 +359,7 @@ function resolveAddFrame(ctx: Context, item: Extract<ProposalItem, { kind: 'add-
   }
   const placed = position(ctx, item, item.place, size, { isFrame: true, fallBack: true })!
   const record: FrameRecord = {
-    id: ctx.newId(), name: normalizeFrameName(item.title), left: round(placed.at.x), top: round(placed.at.y), ...size,
+    id: ctx.newId(item.n), name: normalizeFrameName(item.title), left: round(placed.at.x), top: round(placed.at.y), ...size,
     ...(item.fill && { fill: item.fill }),
     ...(item.layout && { layout: item.layout }),
     ...(item.columns !== undefined && { columns: item.columns }),
@@ -547,24 +552,32 @@ export interface Resolution {
   resolved: ResolvedItem[]
   unresolved: Array<{ n: number; why: string }>
   board: BoardState
+  /** Given when resolved clear of a `Shadow`: what the next one is made from. */
+  after?: {
+    /** For a card things were placed after, the last of them (`Context.chain`). */
+    chain: ReadonlyMap<string, string>
+    /** Every object in stored order, with the shadow's cards among them. */
+    order: readonly ObjectRecord[]
+  }
 }
 
 /**
  * Resolves `items` of `proposal` together on `board`, in proposal order, each on the board as the items before it
  * left it (rules A9, A11 to A18, A26, P3 to P8, T3, T5, T6, T9, T12). A pending addition that a given item
  * refers to by `#name` is resolved with it, before it (A26). `noteWords` gives a proposed note card its file's
- * words (T6).
+ * words (T6). With `shadow`, things are placed clear of what other proposals would add (`pendingBatch.ts`).
  */
 export function resolveRows(
   items: readonly ProposalItem[],
   proposal: Proposal,
   board: BoardState,
   sizer: Sizer,
-  newId: () => string,
+  newId: NewId,
   noteWords?: (file: string) => string | null,
+  shadow?: Shadow,
 ): Resolution {
   const wanted = new Map(withDependencies(proposal, items).map((item) => [item.n, item]))
-  const ctx: Context = { proposal, board, scene: new Scene(board, sizer), newId, made: new Map(), chain: new Map(), ...(noteWords && { noteWords }) }
+  const ctx: Context = { proposal, board, scene: new Scene(board, sizer, shadow), newId, made: new Map(), chain: new Map(shadow?.chain), ...(noteWords && { noteWords }) }
   const resolved: ResolvedItem[] = []
   const unresolved: Array<{ n: number; why: string }> = []
   for (const item of [...wanted.values()].sort((a, b) => a.n - b.n)) {
@@ -613,7 +626,10 @@ export function resolveRows(
     if ('why' in r) unresolved.push({ n: item.n, why: r.why })
     else resolved.push(r)
   }
-  return { resolved: resolved.map((r) => atTheEnd(ctx.scene, r)), unresolved, board: ctx.scene.state(board) }
+  return {
+    resolved: resolved.map((r) => atTheEnd(ctx.scene, r)), unresolved, board: ctx.scene.state(board),
+    ...(shadow && { after: { chain: ctx.chain, order: ctx.scene.objects.map((o) => ctx.scene.stored(o)) } }),
+  }
 }
 
 /**
@@ -626,7 +642,7 @@ export function resolveItems(
   proposal: Proposal,
   board: BoardState,
   sizer: Sizer,
-  newId: () => string,
+  newId: NewId,
   noteWords?: (file: string) => string | null,
 ): ResolvedItem[] {
   return resolveRows(items, proposal, board, sizer, newId, noteWords).resolved

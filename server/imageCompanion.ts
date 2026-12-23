@@ -60,7 +60,8 @@ export interface ImageDetails {
   revision: string
 }
 
-export type CompanionEdit = { owner: string; revision: string } | { agent: string }
+/** `check` runs right before an agent's description is written, on the details it will be written into, and throws to refuse. */
+export type CompanionEdit = { owner: string; revision: string } | { agent: string; check?: (now: { revision: string }) => void }
 
 export const OWNER_HEADING = '## Your description'
 export const AGENT_HEADING = '## Agent description'
@@ -499,6 +500,7 @@ export async function updateCompanion(folder: string, file: string, edit: Compan
           }
           p.details.owner = words
         } else {
+          edit.check?.({ revision: revisionOf(p.details.owner) })
           if (p.details.agent) throw new Error(`${file} already has an agent description; an agent can only fill a missing one.`)
           p.details.agent = words
         }

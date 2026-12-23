@@ -80,6 +80,21 @@ interface Plan {
   place: (p: Placed) => ObjectRecord
 }
 
+/**
+ * What other waiting proposals would add, for a row to be placed clear of it. None of it can be named by a row,
+ * and none of it is in the board a scene gives back (`Scene.state`).
+ */
+export interface Shadow {
+  /** Cards waiting in the board's own layout frames, by the ids they have here. */
+  ids: ReadonlySet<string>
+  /** The board's objects with those cards at their places in the frames' order. */
+  objects: readonly ObjectRecord[]
+  /** The boxes of everything else waiting. */
+  boxes: readonly Rect[]
+  /** The last thing placed after a card so far (`Context.chain`), across proposals. */
+  chain: ReadonlyMap<string, string>
+}
+
 export class Scene {
   readonly frames: FrameRecord[]
   objects: ObjectRecord[]
@@ -93,10 +108,12 @@ export class Scene {
   private readonly sizer: Sizer | undefined
   /** Layout frames whose cards a row changed, arranged by `settle` (Slice 8, rule Y20). */
   private readonly touched = new Set<string>()
+  private readonly shadow: Shadow | undefined
 
-  constructor(board: BoardState, sizer?: Sizer) {
+  constructor(board: BoardState, sizer?: Sizer, shadow?: Shadow) {
+    this.shadow = shadow
     this.frames = board.frames.map((f) => ({ ...f }))
-    this.objects = board.objects.slice()
+    this.objects = (shadow?.objects ?? board.objects).slice()
     this.wires = (board.wires ?? []).slice()
     this.sizer = sizer
     this.doc = { version: DOC_VERSION, title: board.title, frames: this.frames, objects: [], viewport: { ...DEFAULT_VIEWPORT } }
@@ -171,7 +188,7 @@ export class Scene {
 
   /** What a placed item keeps clear of (T9): images and texts, frames too when `withFrames`, but not `except`. */
   obstacles(withFrames: boolean, except: ReadonlySet<string> = new Set()): Rect[] {
-    const out: Rect[] = []
+    const out: Rect[] = [...(this.shadow?.boxes ?? [])]
     if (withFrames) for (const f of this.frames) if (!except.has(f.id)) out.push(this.boxOf(f))
     for (const o of this.objects) if (!except.has(o.id)) out.push(this.boxOf(o))
     return out
@@ -738,7 +755,7 @@ export class Scene {
     return {
       title: board.title,
       frames: this.frames.slice(),
-      objects: this.objects.map((o) => this.stored(o)),
+      objects: this.objects.filter((o) => !this.shadow?.ids.has(o.id)).map((o) => this.stored(o)),
       ...(this.wires.length > 0 && { wires: this.wires.slice() }),
       ...(board.appearance && { appearance: board.appearance }),
     }

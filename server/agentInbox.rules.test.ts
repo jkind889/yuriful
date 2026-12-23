@@ -110,7 +110,7 @@ describe('Slice 12: the stash tools are listed with their arguments and hints', 
     expect(byName.get('capture')!.inputSchema.required).toBeUndefined()
     expect(byName.get('sort_stash')!.inputSchema.required).toEqual(['id', 'group'])
     expect(byName.get('propose_capture')!.inputSchema.required).toEqual(['id', 'board'])
-    expect(Object.keys(byName.get('propose_capture')!.inputSchema.properties)).toEqual(['id', 'board', 'frame', 'reason'])
+    expect(Object.keys(byName.get('propose_capture')!.inputSchema.properties)).toEqual(['id', 'board', 'frame', 'reason', 'request', 'model'])
     // The id is a stash item's, not a request's.
     expect(byName.get('sort_stash')!.inputSchema.properties.id!.description).toBe('The stash item’s id, as list_stash gives it.')
     expect(byName.get('propose_capture')!.inputSchema.properties.reason!.description).toContain('Why it belongs there')

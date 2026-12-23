@@ -19,8 +19,12 @@ import { imageInfo } from './imageInfo.ts'
 import type { PreviewImageResult } from '../src/render/protocol.ts'
 import { decodedStills, stillAssets, videoData, type VideoData } from './previewVideos.ts'
 import { NO_BROWSER, type PreviewRenderer } from './previewBrowser.ts'
-import { passArtifacts } from './previewGate.ts'
-import { draftProposal, proposalRenderBase } from './proposals.ts'
+import { isWaiting, modelName } from '../src/model/proposals/index.ts'
+import { readCompanion } from './imageCompanion.ts'
+import { leasesOf } from './imageLeases.ts'
+import { captureOf, linkDraft, renderLinks } from './draftLinks.ts'
+import { passArtifacts, reservationOf } from './previewGate.ts'
+import { draftProposal, PROPOSAL_ID, proposalRenderBase, readCollection, readListed, tiesRefusal } from './proposals.ts'
 import { chooseBoard, readableBoards } from './readingFolder.ts'
 import { isBoardFileName, type Vault } from './vault.ts'
 import { checkedVideo, VideoRefusal } from './videoCapture.ts'
@@ -299,6 +303,79 @@ async function savedPlacements(vault: Vault) {
   return boards
 }
 
+/** The captures as they are recorded, and the files that could not be read. Writes nothing and imports no drops. */
+function readCaptures(root: string) {
+  const dir = path.join(root, '.captures')
+  const items: InboxItem[] = []
+  const warnings: string[] = []
+  if (fs.existsSync(dir)) {
+    if (!fs.lstatSync(dir).isDirectory()) throw Error('Stash needs a folder. Check ' + path.basename(dir) + '.')
+    for (const file of listNames(dir)) {
+      if (!file.endsWith('.json')) continue
+      try { items.push(record(dir, file.slice(0, -5)).item) }
+      catch { warnings.push('Could not read ' + file + ' in ' + path.basename(root) + '/.captures.') }
+    }
+  }
+  return { items, warnings }
+}
+
+const newestFirst = (a: InboxItem, b: InboxItem) => b.created - a.created || a.id.localeCompare(b.id)
+
+async function unplaced(vault: Vault, items: InboxItem[], localBoard?: string) {
+  const placed = new Set<string>()
+  if (items.length) {
+    for (const { board, cards } of await savedPlacements(vault)) {
+      if (board !== localBoard) for (const card of cards) placed.add(card)
+    }
+  }
+  return items.filter(item => !placed.has(captureCardId(item.id))).sort(newestFirst)
+}
+
+/** The captures that wait in Stash, for something that only looks: the folder stays exactly as it is. */
+export async function captureCatalogue(vault: Vault): Promise<{ items: InboxItem[]; warnings: string[] }> {
+  const root = ['stash', 'inbox'].map(name => path.join(vault.folder, name)).find(dir => fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory())
+  if (!root) return { items: [], warnings: [] }
+  const { items, warnings } = readCaptures(root)
+  return { items: await unplaced(vault, items), warnings }
+}
+
+/** What else an agent is told of a capture before it takes it up. */
+export interface CaptureNews {
+  asset?: string
+  description?: string
+  /** Who is describing it now, until when. */
+  claimed?: { agent: string; until: number }
+  /** The waiting proposals that would place it. */
+  proposals: Array<{ board: string; id: string; agent: string }>
+}
+
+async function newsOf(vault: Vault, items: readonly InboxItem[]): Promise<Record<string, CaptureNews>> {
+  const out: Record<string, CaptureNews> = Object.create(null)
+  if (!items.length) return out
+  const leases = leasesOf(vault)
+  const names = listNames(path.join(vault.folder, 'assets'))
+  for (const { id, image, video } of items) {
+    const asset = image?.asset ?? video?.asset
+    const name = asset && findImageFile(asset, names)
+    const info = name ? readCompanion(vault.folder, name) : undefined
+    const lease = asset ? leases.get(asset) : undefined
+    out[id] = {
+      ...(asset && { asset }), ...((info?.owner || info?.agent) && { description: info.owner || info.agent }),
+      ...(lease && { claimed: { agent: lease.agent, until: lease.until } }), proposals: [],
+    }
+  }
+  for (const board of await readableBoards(vault.folder)) {
+    for (const p of readListed(vault.folder, board.id)) {
+      if (!isWaiting(p)) continue
+      for (const row of p.items) {
+        const capture = row.outcome ? undefined : captureOf(p, row.n)
+        if (capture) out[capture.id]?.proposals.push({ board: board.file, id: p.id, agent: p.author.name })
+      }
+    }
+  }
+  return out
+}
+
 async function list(vault: Vault, root: string, localBoard?: string) {
   if (!fs.existsSync(root)) return { items: [], warnings: [] }
   if (!fs.lstatSync(root).isDirectory()) throw Error('Stash needs a folder. Check ' + path.basename(root) + '.')
@@ -313,26 +390,9 @@ async function list(vault: Vault, root: string, localBoard?: string) {
       warnings.push(file + ' · ' + (e instanceof Error ? e.message : 'Could not read this file.'))
     }
   }
-  const items: InboxItem[] = []
-  if (fs.existsSync(dir)) {
-    if (!fs.lstatSync(dir).isDirectory()) throw Error('Stash needs a folder. Check ' + path.basename(dir) + '.')
-    for (const file of listNames(dir)) {
-      if (!file.endsWith('.json')) continue
-      try { items.push(record(dir, file.slice(0, -5)).item) }
-      catch { warnings.push('Could not read ' + file + ' in ' + path.basename(root) + '/.captures.') }
-    }
-  }
+  const read = readCaptures(root)
   // For the open board the tab uses live ids, even while a save is in flight.
-  const placed = new Set<string>()
-  if (items.length) {
-    for (const { board, cards } of await savedPlacements(vault)) {
-      if (board !== localBoard) for (const card of cards) placed.add(card)
-    }
-  }
-  return {
-    items: items.filter(item => !placed.has(captureCardId(item.id))).sort((a, b) => b.created - a.created || a.id.localeCompare(b.id)),
-    warnings,
-  }
+  return { items: await unplaced(vault, read.items, localBoard), warnings: [...warnings, ...read.warnings] }
 }
 
 export class StashCheckRefusal extends Error {
@@ -348,7 +408,12 @@ export class StashCheckRefusal extends Error {
 }
 
 export function inboxAction(vault: Vault, input: Record<string, unknown>, agent: string | null, notify: (file: string) => void, localBoard?: string, renderer?: PreviewRenderer, videoChanged?: () => void) {
-  if (input.action === 'list') return withStash(vault, root => list(vault, root, localBoard))
+  if (input.action === 'list') {
+    return withStash(vault, async root => {
+      const listed = await list(vault, root, localBoard)
+      return agent && listed.items.length ? { ...listed, news: await newsOf(vault, listed.items) } : listed
+    })
+  }
   return withStash(vault, root => changeCapture(vault, captureDir(root), input, agent, notify, renderer, videoChanged))
 }
 
@@ -418,7 +483,12 @@ async function changeCapture(vault: Vault, dir: string, input: Record<string, un
     }
   }
   const words = captureMarkdown(item)
+  const model = modelName(input.model)
+  const refused = tiesRefusal(input)
+  if (refused) throw Error(refused)
   const draft: ProposalDraftRequest = {
+    ...(typeof input.request === 'string' && { request: input.request }), ...(model && { model }),
+    ...(typeof input.run === 'string' && PROPOSAL_ID.test(input.run) && { run: input.run }),
     reason: typeof input.reason === 'string' ? input.reason : 'Place this capture on the board.',
     ...(video && { videos: { [id]: video } }),
     changes: video ? [{ kind: 'add-video', file: id, ...where }] : item.image
@@ -427,11 +497,12 @@ async function changeCapture(vault: Vault, dir: string, input: Record<string, un
     ...(item.image && { images: { [id]: item.image } }),
   }
   const inbox = { id, literal: !video && !item.image && !item.url }
-  let preview
-  if (renderer) {
+  async function previewed(renderer: PreviewRenderer, agent: string) {
     const board = await vault.proposalBoard(file)
     if ('ok' in board) throw Error('detail' in board ? board.detail : 'Could not read the board.')
-    const drafted = draftProposal(vault.folder, board, draft, agent, Date.now(), inbox)
+    const links = linkDraft(vault.folder, board.id, draft, readCollection(vault.folder, board.id))
+    if (!links.ok) throw Error('refusals' in links.refused ? links.refused.refusals.join('\n') : links.refused.detail)
+    const drafted = draftProposal(vault.folder, board, draft, agent, Date.now(), inbox, undefined, links.linked)
     if (!drafted.ok) throw Error(drafted.refusals.join('\n'))
     const request = proposalRenderBase(vault.folder, board.doc)
     const picture = video?.posterAsset ?? item.image?.asset
@@ -439,7 +510,10 @@ async function changeCapture(vault: Vault, dir: string, input: Record<string, un
       const { bytes, type } = captureImage(vault, picture)
       request.assets.push({ id: picture, mimeType: type, dataBase64: bytes.toString('base64') })
     }
-    const result = await renderer.renderProposal({ ...request, proposal: drafted.proposal })
+    const { waiting, noteWords, fontIds } = renderLinks(vault.folder, links.linked.others)
+    const result = await renderer.renderProposal({
+      ...request, proposal: drafted.proposal, ...(waiting && { waiting, noteWords, fontIds: [...new Set([...request.fontIds, ...fontIds])] }),
+    })
     if (!result.ok) throw Error(result.refusals?.join('\n') || result.error)
     if (result.checks?.refusals.length) {
       const refusals = result.checks.refusals
@@ -450,9 +524,15 @@ async function changeCapture(vault: Vault, dir: string, input: Record<string, un
       ]
       throw new StashCheckRefusal(lines.join('\n'), refusals, warnings, result.overview, result.close)
     }
-    preview = { base: board.rev, artifacts: passArtifacts(result) }
+    return { base: board.rev, artifacts: { ...passArtifacts(result), reservation: reservationOf(links.linked.others) } }
   }
-  const answer = await vault.propose(file, draft, agent, { ...inbox, preview })
+  // Another agent's proposal can arrive while this one is drawn. Then it is placed again around that one.
+  let answer
+  for (let attempt = 1; ; attempt++) {
+    const preview = renderer && await previewed(renderer, agent)
+    answer = await vault.propose(file, draft, agent, { ...inbox, preview })
+    if (answer.ok || answer.error !== 'waiting-changed' || attempt === 3) break
+  }
   if (!answer.ok) throw Error('refusals' in answer ? answer.refusals.join(' ') : 'detail' in answer ? answer.detail : 'Could not write the proposal.')
   notify(file)
   return { proposal: answer.proposal.id }

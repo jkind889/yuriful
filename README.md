@@ -693,6 +693,8 @@ Each picture's details live in a Markdown file beside it in `assets/`. You can a
 | Add the agent's words | `describe_image` | `describe-image <asset> --file <answer.json>` |
 | Find visual matches | `find_similar` | `similar <board> <item>` |
 
+Pictures and videos waiting in Stash are left out unless the agent asks for them. `list_undescribed` and `claim_images` take `"scope": "stash"` or `"all"`. `find_similar` takes the same, and `{ "asset": … }` in place of a board and item. A claim only reserves writing the description. Other agents can still read, group and place that picture.
+
 The default batch has five pictures. The answer file holds one description, for example `{"description":"An amber window reflected in wet pavement."}`.
 
 ### Annotate an image or ask an agent
@@ -703,7 +705,7 @@ Replacing a picture keeps annotations and agent requests over the same relative 
 
 On a saved folder board, select a frame or one or more items and choose **Ask agent**. For part of a picture, use **Ask about an area** on the image or **Ask about this area** inside an annotation. Post your question and drag the request by its heading to place it. A line follows the selection. Removing the last target leaves the question where you put it.
 
-The request waits for an agent to check in. Its name appears when it claims the request. Its answer appears below your question. **View proposal** opens any linked changes for you to accept or reject. An agent can also leave a question with choices. Click one to reply.
+The request waits for an agent to check in. Its name appears when it claims the request. Its answer appears below your question. **View proposal** opens any linked changes for you to accept or reject. Several agents can each propose something for the same request, whoever claimed it. While it is open, **View 3 proposals** on the request compares them. An agent can also leave a question with choices. Click one to reply.
 
 Conversations live beside the board. Moving a request and choosing an answer leave Undo alone. Deleting the conversation removes its replies and leaves any separate proposal intact. Renaming keeps conversations. Copies start without them.
 
@@ -745,6 +747,33 @@ npm run --silent yuriful -- "D:\Yuriful" proposals "Blonde review"
 - **Other boards.** A dot on the Boards button means another board in the folder has proposals waiting. The Boards menu and the Boards page show how many after that board's name.
 - Accept and Reject are off on a read-only board, while you crop a picture and while you hold a drag. The panel never takes the focus or changes what is selected when a proposal arrives; when you decide a change with the keyboard, the focus moves to the same button of the next change.
 - **Keys** work from the panel as from any other panel: after Accept, Ctrl+Z undoes it. Space and Enter press the row or button that has the focus and nothing else, Space ticks a tick box, and Escape only closes the panel. A held key presses once, and the second click of a double-click presses nothing. Words you select in the panel are what Copy takes; otherwise Copy, Cut and Paste act on the board, even after you used the panel.
+
+### Several agents on one board
+
+Ask two or three agents to work on the same board, then ask one of them to bring the results together.
+
+- **They don’t pile up.** What a later proposal adds is drawn clear of what earlier ones would add. In a frame that arranges its items, they follow one another. Once you accept or reject one, the others are placed again. Accepting adds that proposal’s changes only.
+- **A combined proposal** takes the place of the ones it was made from. Its heading says **Combined 3 proposals** and **Details** names who made them. The earlier ones leave the list for good, also if you reject the combined one. It always waits for you, even with **Allow direct edits** on.
+- **If you accept one just as it is being combined**, Yuriful takes that Accept back and says so. If you changed something else first, the board stays as you left it.
+
+An agent reads the proposals with `list_proposals` and `"review": true`. It then previews and sends one with `supersedes`, taking over what it wants to keep with `reuse`.
+
+```json
+{
+  "board": "Blonde review",
+  "reason": "One spread from both ideas",
+  "supersedes": ["<id of Luna’s>", "<id of June’s>"],
+  "changes": [
+    { "kind": "add-frame", "name": "spread", "title": "Spread", "left": 1200, "top": 80, "width": 900, "height": 600 },
+    { "kind": "reuse", "proposal": "<id of Luna’s>", "n": 2, "place": { "in": "#spread" } },
+    { "kind": "reuse", "proposal": "<id of June’s>", "n": 1, "place": { "in": "#spread" } }
+  ]
+}
+```
+
+- `reuse` takes an added frame, text, picture or video from a proposal named in `supersedes`, with its words, style and files. Give a new `name` or `place` if you need one.
+- Only proposals you have decided nothing in can be combined. If another one arrives or is decided after the preview, the agent has to preview again.
+- `request` ties a proposal to an open request without answering it. `model` is what the agent says it runs on.
 
 ### Add a styled frame and text
 

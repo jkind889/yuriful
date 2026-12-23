@@ -28,6 +28,7 @@ import type {
   Place,
   PositionSaw,
   Proposal,
+  ProposalCapture,
   ProposalItem,
   ProposalOutcome,
   ResizeItem,
@@ -47,6 +48,8 @@ export type DraftImage = { asset: string; width: number; height: number } | { re
 export interface DraftContext {
   /** Only the inbox can supply literal words. An agent's own words are Markdown. */
   literalCapture?: boolean
+  /** The changes, by number, whose words come from such a capture through a proposal the draft replaces. */
+  literalRows?: ReadonlySet<number>
   board: BoardDoc
   fontName?(id: `font-${string}`): string | null
   noteWords(file: string): string | null
@@ -66,6 +69,18 @@ const MAX_COORD = 1_000_000
 const MIN_TIMES = 0.1
 const MAX_TIMES = 10
 const MAX_REASON = 200
+/** The longest name a model gives itself. */
+export const MAX_MODEL = 120
+/** The most proposals one proposal replaces. */
+export const MAX_SUPERSEDES = 20
+/** The id of a stored proposal or request, as `newId` makes them. */
+const STORED_ID = /^[A-Za-z0-9_-]{1,128}$/
+
+/** A model's own name for itself as it is stored: on one line, trimmed and cut to its length. Undefined when it says nothing. */
+export function modelName(v: unknown): string | undefined {
+  if (typeof v !== 'string') return undefined
+  return v.replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim().slice(0, MAX_MODEL).trim() || undefined
+}
 
 const KINDS = ['add-text', 'add-image', 'add-video', 'add-frame', 'add-wire', 'move', 'resize', 'style', 'words', 'delete', 'caption'] as const
 type Kind = (typeof KINDS)[number]
@@ -458,7 +473,7 @@ function readKind(r: Reading, kind: Kind, raw: Rec, n: number): ProposalItem {
       const place = has(raw, 'place') ? readPlace(r, raw.place, { frame: false }) : undefined
       const options = textOptions(raw, place, r.state.names, ctx, r.state.moved)
       let body: { words: string } | { note: string }
-      if (has(raw, 'words')) body = { words: ctx.literalCapture ? readString(raw, 'words') : readWords(r, raw, 'words', { font: options.font }) }
+      if (has(raw, 'words')) body = { words: ctx.literalCapture || ctx.literalRows?.has(n) ? readString(raw, 'words') : readWords(r, raw, 'words', { font: options.font }) }
       else {
         const note = readString(raw, 'note')
         if (!isValidNoteFile(note)) refuse(`${quoted(note)} is not a note file under notes/.`)
@@ -1034,6 +1049,25 @@ function parseItem(v: unknown, n: number, names: DraftState['names'], moved: Map
   }
 }
 
+/** The proposals one says it replaces: up to `MAX_SUPERSEDES` different ids, never its own. */
+export const isSupersedes = (v: unknown, own?: string): v is string[] =>
+  Array.isArray(v) && v.length > 0 && v.length <= MAX_SUPERSEDES && v.every((s) => isStr(s) && STORED_ID.test(s) && s !== own) && new Set(v).size === v.length
+
+/** The captures of a proposal's rows: each row and each capture once, on an addition that can hold it. */
+function parseCaptures(v: unknown, items: readonly ProposalItem[]): ProposalCapture[] | null {
+  if (!Array.isArray(v) || v.length === 0 || v.length > items.length) return null
+  const out: ProposalCapture[] = []
+  for (const c of v as unknown[]) {
+    if (!isObj(c) || Object.keys(c).some((k) => k !== 'n' && k !== 'id' && k !== 'literal') || !isCaptureId(c.id)) return null
+    const item = items.find((i) => i.n === c.n)
+    if (!item || (item.kind !== 'add-image' && item.kind !== 'add-video' && item.kind !== 'add-text')) return null
+    if (c.literal !== undefined && (c.literal !== true || item.kind !== 'add-text' || !item.words?.trim())) return null
+    if (out.some((o) => o.n === item.n || o.id === c.id)) return null
+    out.push({ n: item.n, id: c.id, ...(c.literal === true && { literal: true as const }) })
+  }
+  return out
+}
+
 /**
  * Strictly parses a stored proposal JSON value (rules A1, A2, T1, T3). Returns `null` when anything is
  * malformed, unknown or out of range, so an unreadable file is skipped and never rewritten. Never throws.
@@ -1041,7 +1075,7 @@ function parseItem(v: unknown, n: number, names: DraftState['names'], moved: Map
 export function parseProposal(raw: unknown): Proposal | null {
   try {
     if (!isObj(raw)) return null
-    const allowed = ['v', 'id', 'board', 'author', 'run', 'at', 'reason', 'base', 'items', 'inbox', 'literalCapture', 'warnings', 'preview']
+    const allowed = ['v', 'id', 'board', 'author', 'run', 'at', 'reason', 'base', 'items', 'inbox', 'literalCapture', 'warnings', 'preview', 'model', 'checks', 'supersedes', 'request', 'captures']
     if (Object.keys(raw).some((k) => !allowed.includes(k))) return null
     const { v, id, board, author, run, at, reason, base, items } = raw
     if (v !== 1 || !isId(id) || !isId(board) || !isId(run) || !isNum(at) || !isStr(base)) return null
@@ -1086,10 +1120,20 @@ export function parseProposal(raw: unknown): Proposal | null {
       if (rawPreview.overview !== true || (rawPreview.close !== undefined && rawPreview.close !== true)) return null
       preview = rawPreview.close === true ? { overview: true, close: true } : { overview: true }
     }
+    const { model, checks, supersedes, request, captures: rawCaptures } = raw
+    if (model !== undefined && (!isStr(model) || modelName(model) !== model)) return null
+    if (checks !== undefined && (!isObj(checks) || Object.keys(checks).some((k) => k !== 'state' && k !== 'at') || checks.state !== 'passed' || !isNum(checks.at))) return null
+    if (supersedes !== undefined && !isSupersedes(supersedes, id)) return null
+    if (request !== undefined && (!isStr(request) || !STORED_ID.test(request))) return null
+    const captures = rawCaptures === undefined ? undefined : parseCaptures(rawCaptures, out)
+    if (captures === null || (captures && inbox)) return null
+    // `supersedes` comes early in the file, so one that arrives cut short still names what it replaces.
     return {
-      v: 1, id, board, ...(inbox && { inbox }), ...(literalCapture && { literalCapture }),
+      v: 1, id, board, ...(supersedes && { supersedes: [...supersedes] }), ...(inbox && { inbox }), ...(literalCapture && { literalCapture }),
+      ...(captures && { captures }), ...(model !== undefined && { model }), ...(request !== undefined && { request }),
       author: { kind: 'agent', name: author.name }, run, at, reason, base, items: out,
       ...(warnings && { warnings }), ...(preview && { preview }),
+      ...(isObj(checks) && { checks: { state: 'passed' as const, at: checks.at as number } }),
     }
   } catch {
     return null

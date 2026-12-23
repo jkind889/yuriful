@@ -74,7 +74,17 @@ export function useRequests(board: RequestBoard | null) {
 
 const when = (at: number) => new Date(at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 
-export function Conversation({ card, view, save, disabled, openProposal, openVersions, pending }: {
+/** Opens the panel at one proposal. */
+function goToProposal(open: () => void, id: string) {
+  open()
+  requestAnimationFrame(() => {
+    const panel = document.querySelector<HTMLElement>('section.proposal[data-proposal="' + CSS.escape(id) + '"]')
+    panel?.scrollIntoView({ block: 'nearest' })
+    panel?.querySelector('button')?.focus({ preventScroll: true })
+  })
+}
+
+export function Conversation({ card, view, save, disabled, openProposal, openVersions, pending, linked }: {
   card: RequestCard
   view: View
   save: (action: CardAction) => Promise<boolean>
@@ -82,6 +92,8 @@ export function Conversation({ card, view, save, disabled, openProposal, openVer
   openProposal(): void
   openVersions(ids: string[]): void
   pending: boolean
+  /** The waiting proposals made for an open request, or the one an open question is about. */
+  linked: string[]
 }) {
   const { id, version, target, question, answer } = card
   const { zoom, panX, panY } = view.vp
@@ -170,15 +182,14 @@ export function Conversation({ card, view, save, disabled, openProposal, openVer
           {answer.arrangements && (pending
             ? <button className="text-btn" onClick={() => openVersions(answer.arrangements!)}>Compare arrangements</button>
             : <small>Three arrangements proposed</small>)}
-          {answer.proposal && (pending ? <button className="text-btn" onClick={() => {
-            openProposal()
-            requestAnimationFrame(() => {
-              const panel = document.querySelector<HTMLElement>('section.proposal[data-proposal="' + CSS.escape(answer.proposal!) + '"]')
-              panel?.scrollIntoView({ block: 'nearest' })
-              panel?.querySelector('button')?.focus({ preventScroll: true })
-            })
-          }}>View proposal</button> : <small>Proposal closed</small>)}
+          {answer.proposal && (pending
+            ? <button className="text-btn" onClick={() => goToProposal(openProposal, answer.proposal!)}>View proposal</button>
+            : <small>Proposal closed</small>)}
         </div>}
+        {linked.length > 0 && <button className="text-btn request-linked"
+          onClick={() => linked.length > 1 ? openVersions(linked) : goToProposal(openProposal, linked[0]!)}>
+          {linked.length > 1 ? 'View ' + linked.length + ' proposals' : 'View proposal'}
+        </button>}
         {confirm && <div className="request-options">
           <button disabled={blocked} onClick={() => setConfirm(false)}>Cancel</button>
           <button disabled={blocked} onClick={() => void commit({action:'delete', id, version})}>Delete conversation</button>

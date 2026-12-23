@@ -34,6 +34,7 @@ import type { WikiRename } from '../model/wikiLinks.ts'
 import { imageNameOfFile, imageTypeOfFileName } from '../model/vaultNames.ts'
 import {
   ALREADY_DECIDED,
+  SUPERSEDED,
   BEING_EDITED,
   BoardConflictError,
   BoardDeletedError,
@@ -157,6 +158,8 @@ function errorOf(answer: Exclude<SaveAnswer | ImageAnswer, { ok: true }>): Error
       return new Error(BEING_EDITED)
     case 'decided':
       return new Error(ALREADY_DECIDED)
+    case 'superseded':
+      return new Error(SUPERSEDED)
     default:
       return new Error(NOT_ACCEPTED)
   }

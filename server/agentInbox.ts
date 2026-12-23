@@ -18,6 +18,7 @@ import { VIDEO_REMOTE_MAX_BYTES, type VideoMime } from './videoMedia.ts'
 import type { InboxItem } from '../src/model/inbox.ts'
 import { utc } from '../src/model/reading/readingViews.ts'
 import { ask, type Proposer } from './agentProposals.ts'
+import type { CaptureNews } from './inbox.ts'
 import { imageInfo } from './imageInfo.ts'
 import type { PreviewImageResult } from '../src/render/protocol.ts'
 import type { LiveAnswer, VideoStill } from './liveReading.ts'
@@ -35,7 +36,7 @@ export type InboxInput =
   | { action: 'capture'; image: string }
   | { action: 'capture'; video: string }
   | { action: 'sort'; id: string; group: string }
-  | { action: 'propose'; id: string; board: string; frame?: string; reason?: string }
+  | { action: 'propose'; id: string; board: string; frame?: string; reason?: string; request?: string; model?: string }
 
 class InboxRefusal extends Error {}
 
@@ -109,6 +110,9 @@ function bodyOf(input: Exclude<InboxInput, { video: string }>, context: Proposer
         board: input.board,
         ...(input.frame !== undefined && { frame: input.frame }),
         ...(input.reason !== undefined && { reason: input.reason }),
+        ...(input.request !== undefined && { request: input.request }),
+        ...(input.model !== undefined && { model: input.model }),
+        ...(context.run !== undefined && { run: context.run }),
       }
   }
 }
@@ -147,6 +151,18 @@ export function itemText(item: InboxItem): string {
   return lines.join('\n')
 }
 
+/** What else is known of a capture: its picture's asset and description, who is describing it and what would place it. No path of this computer. */
+function newsText(news: CaptureNews | undefined): string[] {
+  if (!news) return []
+  const { asset, description, claimed, proposals } = news
+  return [
+    ...(asset ? [`Asset: ${asset}`] : []),
+    ...(description ? [`Description: ${description.replace(/\s+/g, ' ')}`] : asset ? ['No description yet.'] : []),
+    ...(claimed ? [`${claimed.agent} is describing it until ${utc(claimed.until)}.`] : []),
+    ...proposals.map(({ board, id, agent }) => `Proposal ${id} from ${agent} would place it on ${board}.`),
+  ]
+}
+
 /** What a call answers, in words. */
 function answerText(input: InboxInput, json: Record<string, unknown>): string {
   switch (input.action) {
@@ -154,7 +170,8 @@ function answerText(input: InboxInput, json: Record<string, unknown>): string {
       const { items, warnings } = json
       if (!Array.isArray(items) || !items.every(isItem)) throw unreadable()
       const notes = Array.isArray(warnings) ? warnings.filter((w): w is string => typeof w === 'string') : []
-      const listed = items.length === 0 ? 'The stash is empty.' : items.map(itemText).join('\n\n')
+      const news = isRecord(json.news) ? json.news as Record<string, CaptureNews> : {}
+      const listed = items.length === 0 ? 'The stash is empty.' : items.map((item) => [itemText(item), ...newsText(news[item.id])].join('\n')).join('\n\n')
       return [listed, ...notes.map((w) => `Warning: ${w}`)].join('\n\n')
     }
     case 'capture':

@@ -4,7 +4,8 @@ import { canDecideIn, type Editor, type EditorState } from '../editor/Editor.ts'
 import { clipTo, pinAnchor, regionFromDrag } from '../model/imagePins.ts'
 import { sourceToScene, uncroppedPlacement } from '../model/crop.ts'
 import type { ImagePin, ImageRecord, CropRect, Viewport } from '../model/types.ts'
-import type { RequestTarget } from '../model/requests.ts'
+import type { PendingProposal } from '../editor/pendingProposals.ts'
+import type { RequestCard, RequestTarget } from '../model/requests.ts'
 import { screenToScene, type Point } from '../model/viewport.ts'
 import { usePendingProposals } from './ProposalPanel.tsx'
 import { Versions } from './Versions.tsx'
@@ -12,6 +13,15 @@ import { Conversation, targetBox, useRequests, type RequestBoard } from './Reque
 import './annotations.css'
 
 export type { RequestBoard }
+/** The waiting proposals an unanswered card leads to: those made for the request, or the one the question is about. */
+export function linkedProposals(card: RequestCard, pending: readonly PendingProposal[]): string[] {
+  if (card.answer || card.question?.reply) return []
+  const about = card.question?.proposal
+  return pending.filter(({ proposal: p }) => card.question
+    ? about !== undefined && (p.id === about || !!p.supersedes?.includes(about))
+    : p.request === card.id).map(p => p.proposal.id)
+}
+
 type Mode = 'pin' | 'area' | 'request'
 export interface AnnotationHandle { begin(mode: Mode): void }
 interface Draft {
@@ -110,7 +120,7 @@ export function Annotations({ ref, editor, board, state }: {
   const [mark, setMark] = useState<{ start: Point; region: CropRect | null } | null>(null)
   const [hover, setHover] = useState<{ image: string; pin: string } | null>(null)
   const { cards, save, error, retry } = useRequests(board)
-  const pending = usePendingProposals(cards.some(c => c.answer?.proposal || c.answer?.arrangements) ? editor : null)
+  const pending = usePendingProposals(cards.length > 0 ? editor : null)
   const picking = !!draft && draft.mode !== 'request' && !draft.target.region
   const blocked = !canDecideIn(state)
   const view = editor.annotationView(!!board && (cards.length > 0 || !!draft || !!board.versions), draft?.target.ids[0])
@@ -203,7 +213,7 @@ export function Annotations({ ref, editor, board, state }: {
       })}
       {board && cards.map(card => <Conversation key={card.id} card={card} view={view} save={save} disabled={blocked}
         pending={pending.some(p => p.proposal.id === card.answer?.proposal || card.answer?.arrangements?.includes(p.proposal.id))}
-        openProposal={board.openProposal} openVersions={board.openVersions} />)}
+        linked={linkedProposals(card, pending)} openProposal={board.openProposal} openVersions={board.openVersions} />)}
     </div>}
     {error && !draft && <div className="annotation-error" role="status">{error} <button className="text-btn" onClick={retry}>Retry</button></div>}
     {picking && selected && draft && <div className="pin-picker" data-testid="pin-picker"

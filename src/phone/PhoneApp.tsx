@@ -167,6 +167,7 @@ function BoardScreen({ board, status, look, host }: { board: OpenBoard | null; s
       kind: 'proposal',
       id: proposal.id,
       agent: proposal.author.name,
+      ...(proposal.supersedes && { replaces: proposal.supersedes }),
       reason: proposal.reason,
       changes: phoneChanges(proposal),
       warnings: proposal.warnings ?? [],

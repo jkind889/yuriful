@@ -84,7 +84,7 @@ import { pastedImageName } from '../model/vaultNames.ts'
 import { Autosaver } from '../persistence/autosave.ts'
 import type { AutosaverOptions } from '../persistence/autosave.ts'
 import { SETTLE_ON_LEAVE, settleFocusedField } from './settleOnLeave.ts'
-import { ABSENT, ALREADY_DECIDED, BoardConflictError, VaultUnreachableError } from '../persistence/boardStore.ts'
+import { ABSENT, ALREADY_DECIDED, BoardConflictError, SUPERSEDED, VaultUnreachableError } from '../persistence/boardStore.ts'
 import type { BoardStore, LoadedBoard } from '../persistence/boardStore.ts'
 import { describeLoadFailure, hydrateBoard } from '../persistence/hydrate.ts'
 import type { BoardOpening, CopyOffer } from '../persistence/firstCopy.ts'
@@ -2591,6 +2591,7 @@ export class Editor {
     }
     // T31, T32: the rows follow the board, once nothing is in the middle of happening.
     this.pending?.refresh()
+    if (this.refusedAccepts.length > 0) queueMicrotask(() => this.settleRefusedAccepts())
   }
 
   // ---- canvas events -----------------------------------------------------------
@@ -6951,6 +6952,13 @@ export class Editor {
     if (!pending || !this.canDecide()) return NOTHING_DECIDED
     await pending.settled(id) // T39, T42: the pictures and notes it needs
     if (this.disposed || !this.canDecide()) return NOTHING_DECIDED
+    const gone = this.viewer ? null : await pending.goneBeforeAccept(id, rows)
+    if (this.disposed || !this.canDecide()) return NOTHING_DECIDED
+    if (gone) {
+      const why = gone === 'superseded' ? SUPERSEDED : ALREADY_DECIDED
+      this.notify('info', why)
+      return refused(why)
+    }
     this.finishEditing()
     if (!this.canDecide()) return NOTHING_DECIDED
     const base = this.versionBoard()
@@ -6983,8 +6991,40 @@ export class Editor {
       const why = await this.saveAccepted(this.viewer, id, outcomes, scene, base, result.board)
       if (why !== null) return { applied: [], notApplied: outcomes.map(({ n }) => ({ n, why })) }
       pending.taken(id, outcomes)
-    } else pending.decided(id, outcomes)
+    } else {
+      this.acceptSteps.delete(id)
+      this.acceptSteps.set(id, { before: scene, after: this.history.current })
+      if (this.acceptSteps.size > 20) this.acceptSteps.delete(this.acceptSteps.keys().next().value!)
+      pending.decided(id, outcomes)
+    }
     return { applied: result.applied, notApplied: plan.notApplied }
+  }
+
+  /** The board before and after the last Accept of each proposal here, to take it back if Yuriful never records it. */
+  private readonly acceptSteps = new Map<string, { before: Scene; after: Scene }>()
+  private readonly refusedAccepts: Array<{ id: string; why: 'superseded' | 'decided' }> = []
+
+  /**
+   * Takes back an Accept that Yuriful refused for good, once nothing is in the middle of happening. The step is
+   * undone only while it is the last thing done to the board. After any later edit the board stays as it is, and
+   * the person is told what is on it.
+   */
+  private settleRefusedAccepts() {
+    while (this.refusedAccepts.length > 0 && this.canDecide() && this.text.editedTarget() === null) {
+      const { id, why } = this.refusedAccepts.shift()!
+      const step = this.acceptSteps.get(id)
+      this.acceptSteps.delete(id)
+      if (!step || sceneEqual(this.history.current, step.before)) continue
+      const lead = why === 'superseded' ? 'This proposal was combined into another one' : 'This proposal was decided on another device'
+      if (!sceneEqual(this.history.current, step.after)) {
+        this.notify('info', `${lead}. What you accepted is still on the board.`)
+        continue
+      }
+      this.undo()
+      this.history.forgetRedo()
+      this.syncState()
+      this.notify('info', `${lead}, so your Accept was undone.`)
+    }
   }
 
   /** T34: rejects the rows `rows` of the proposal `id` (all still undecided when none are named). Changes nothing on the board and leaves a text edit open. */
@@ -7130,7 +7170,7 @@ export class Editor {
     this.applyRecords(scene)
     this.history.reset(scene)
     this.syncState()
-    const decided = saved.kind === 'error' && saved.message === ALREADY_DECIDED
+    const decided = saved.kind === 'error' && (saved.message === ALREADY_DECIDED || saved.message === SUPERSEDED)
     if (decided || saved.kind === 'unavailable') {
       // The store can't read past an earlier save whose answer was lost. Reading the whole board can.
       if (!(await this.catchUp())) {
@@ -7138,7 +7178,7 @@ export class Editor {
         await this.catchUp()
       }
       if (decided) await this.pending?.ask()
-      return decided ? ALREADY_DECIDED : CHANGED_MEANWHILE
+      return decided ? saved.message : CHANGED_MEANWHILE
     }
     if (saved.kind === 'error' && !saved.unreachable) return saved.message
     this.unanswered = id
@@ -7259,6 +7299,10 @@ export class Editor {
       hasKeyframe: (id) => this.storedKeyframes.has(id),
       takeKeyframe: (asset) => {
         if (!this.assets.get(asset.id)) this.storedKeyframes.set(asset.id, asset)
+      },
+      acceptRefused: (id, why) => {
+        this.refusedAccepts.push({ id, why })
+        this.settleRefusedAccepts()
       },
       changed: () => {
         this.renderPending()
