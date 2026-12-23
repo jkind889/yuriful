@@ -83,7 +83,7 @@ export async function previewAgentBoard(given: BoardRequest, who: Proposer, fold
   try {
     if (given.outline.length > 100_000) throw Error('Preview up to 100,000 characters at a time.')
     const { frames, title, design } = readOutline({ ...given })
-    if (frames.reduce((n, f) => n + f.cards.length + 1, 0) > 1000) throw Error('Preview up to 1,000 frames and cards at a time.')
+    if (frames.reduce((n, f) => n + f.cards.length + 1, 0) > 1000) throw Error('Preview up to 1,000 frames and items at a time.')
     const fonts: RenderDraftRequest['fonts'] = []
     for (const id of design.fonts) fonts.push({ id, dataBase64: Buffer.from(await vaultFonts(folder).read(id)).toString('base64') })
     const ready = await outlineImages(frames, who, true)
@@ -176,7 +176,7 @@ export function readAgentBoard(folder: string, input: Record<string, unknown>) {
 export function previewBoardFromOutline(outline: string, style: unknown, assets: { id: string; width: number; height: number; hash: string }[]) {
   if (outline.length > 100_000) throw Error('Preview up to 100,000 characters at a time.')
   const { frames, design } = readOutline({ title: 'Preview', request: 'Preview', outline, style })
-  if (frames.reduce((n, f) => n + f.cards.length + 1, 0) > 1000) throw Error('Preview up to 1,000 frames and cards at a time.')
+  if (frames.reduce((n, f) => n + f.cards.length + 1, 0) > 1000) throw Error('Preview up to 1,000 frames and items at a time.')
   const sources = outlineSources(frames)
   if (sources.size !== assets.length) throw Error('Check the pictures in the outline.')
   const images = new Map<string, DraftImage>()

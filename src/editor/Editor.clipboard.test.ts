@@ -620,7 +620,7 @@ describe('paste (C5 to C7, C9 to C12)', () => {
     // Stress payload below board-wide 500k limit, char bound + 1, and line bound + 1 are all refused with a notice.
     for (const oversized of ['x '.repeat(150_000), 'x'.repeat(MAX_EXTERNAL_PASTE_CHARS + 1), 'a\n'.repeat(MAX_EXTERNAL_PASTE_LINES) + 'a']) {
       expect(paste(new Map([['text/plain', oversized]]))).toMatchObject({ prevented: true })
-      expect(b.editor.getState().notice?.message).toBe('Text was not pasted: it is too long for a single card.')
+      expect(b.editor.getState().notice?.message).toBe('This text is too long to paste into one text box.')
       expect(b.doc()).toEqual(before)
       expect(b.selected()).toEqual(['n'])
       expect(b.canvas.objects).toHaveLength(FRAMES.length + OBJECTS.length)

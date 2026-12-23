@@ -82,7 +82,7 @@ export function Toolbar({
         <FrameIcon />
       </IconButton>
       <IconButton
-        label="Wire frames or cards"
+        label="Wire frames or items"
         shortcut="W"
         keys="W"
         tipSide={tipSide}
@@ -94,7 +94,7 @@ export function Toolbar({
       </IconButton>
       {state.notes && (
         <IconButton
-          label="Add note…"
+          label="Insert existing note…"
           tipSide={tipSide}
           data-note-picker-opener=""
           pressed={state.notePicker === 'place'}

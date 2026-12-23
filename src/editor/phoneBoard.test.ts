@@ -67,7 +67,7 @@ describe('the cards with one', () => {
   it('are those of its frame in reading order, a caption with its picture', () => {
     const cards = board().cardsWith('over')
     expect(cards.map((c) => c.id)).toEqual(['harbour', 'over'])
-    expect(cards[0]).toMatchObject({ kind: 'image', frameId: 'water', caption: 'Harbour at six', alt: 'Picture' })
+    expect(cards[0]).toMatchObject({ kind: 'image', frameId: 'water', caption: 'Harbour at six', alt: 'Image' })
   })
   it('are the loose ones for a loose card, and none for one that is gone', () => {
     expect(board().cardsWith('loose').map((c) => c.id)).toEqual(['loose'])

@@ -64,7 +64,7 @@ export function acceptRows(
   const applied: number[] = []
   const notApplied = [...unresolved, ...missing]
   for (const row of resolved) {
-    if (row.kind === 'resize' && row.keptSize) notApplied.push({ n: row.n, why: 'The frame layout keeps this card at its current size.' })
+    if (row.kind === 'resize' && row.keptSize) notApplied.push({ n: row.n, why: 'The frame layout keeps this item at its current size.' })
     else applied.push(row.n)
   }
   notApplied.sort((a, b) => a.n - b.n)

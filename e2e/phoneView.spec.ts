@@ -698,7 +698,7 @@ test.describe('C: cards', () => {
 })
 
 test.describe('C2: what is known of a picture', () => {
-  test('shows its description, notes and source from the folder, and makes no file for a picture without any', async ({ browser }) => {
+  test('shows both descriptions and the source from the folder, and makes no file for a picture without any', async ({ browser }) => {
     await onPhone(browser, async ({ page, vault, fingers }) => {
       const before = listing(vault.folder)
       const companion = path.join(vault.folder, 'assets', imageFileName(COVER).replace(/\.png$/, '.md'))
@@ -725,6 +725,7 @@ test.describe('C2: what is known of a picture', () => {
       const described = listing(vault.folder)
       await look()
       await expect(dialog).toContainText('Warm grain, left in the sun.')
+      await expect(dialog).toContainText('Agent description')
       await expect(dialog).toContainText('A red sail on a navy sea.')
       await expect(dialog.getByRole('link', { name: 'https://example.org/harbour' })).toBeVisible()
       expect(answers).toEqual([200, 200])
@@ -1377,7 +1378,7 @@ test.describe('D: what waits', () => {
         await propose(vault, { reason: 'The tide table changed', changes: [{ kind: 'words', item: 'nt-tide', words: '# Tide notes\n\nHigh at ten' }] })
         await propose(vault, { reason: 'Clear the notes away', changes: [{ kind: 'delete', item: 'nt-tide' }] })
         await waiting(page, 2).tap()
-        for (const why of ['This changes a note.', 'This deletes the board’s last card for a note.']) {
+        for (const why of ['This changes a note.', 'This removes a note from this board.']) {
           await expect(sheet(page)).toContainText(why)
           await expect(sheet(page).getByRole('button', { name: 'Accept' })).toBeDisabled()
           await press(page, 'Reject')

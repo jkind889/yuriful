@@ -49,7 +49,7 @@ describe('following a written link (X1, X4)', () => {
     expect(to.kind).toBe('away')
     expect(to.kind === 'away' && to.places.map((p) => [p.board.id, p.id])).toEqual([['B2', 't-proof'], ['B3', 'm-proof']])
   })
-  it('4. a note file on no board offers Add note here', () => {
+  it('4. a note file on no board offers Insert note here', () => {
     expect(destinationOf(note('Orphan'), boards, notes, 'B1')).toEqual({ kind: 'unplaced', path: 'Orphan.md' })
     expect(destinationOf(note('Ideas/Loose'), boards, notes, 'B1')).toEqual({ kind: 'unplaced', path: 'Ideas/Loose.md' })
   })
@@ -100,7 +100,7 @@ describe('Linked from (X5, X3)', () => {
     const live = { ...tour, cards: tour.cards.map(c => ({ ...c, links: [] })) }
     expect(keys('t-proof', 'B2', [live, covers, merch])).not.toContain('note:pressing notes')
   })
-  it('4. an entry for a note on no board offers Add note here', () => {
+  it('4. an entry for a note on no board offers Insert note here', () => {
     const loose = linkSources('c-press', boards, notes, 'B1').find((s) => s.key === 'note:ideas/loose')
     expect(loose && sourceDestination(loose, 'B1')).toEqual({ kind: 'unplaced', path: 'Ideas/Loose.md' })
   })

@@ -29,7 +29,7 @@ const frame = z.strictObject({
   fill: fill.optional().describe('Frame fill, white by default.'),
   columns: z.int().min(1).max(8).optional(),
   freeform: z.boolean().optional(),
-  cards: z.array(card).optional().describe('In outline order. A picture and its caption count once. In freeform, give every card left, top and width relative to the frame.'),
+  cards: z.array(card).optional().describe('In outline order. A picture and its caption count once. In freeform, give every item left, top and width relative to the frame.'),
 })
 const style = z.strictObject({
   ...type,
@@ -58,19 +58,19 @@ export function boardDesign(raw: unknown, outline: OutlineFrame[]) {
     if (f.columns !== undefined && (f.freeform || section.layout !== 'masonry')) throw Error(`Use columns only for masonry in “${f.name}”.`)
     const cards = f.cards ?? []
     if (cards.length > section.cards.length || (f.freeform && cards.length !== section.cards.length)) {
-      throw Error(`Check the card count in “${f.name}”. It has ${section.cards.length} cards including pictures. Captions go with their pictures.`)
+      throw Error(`Check the item count in “${f.name}”. It has ${section.cards.length} items including images. Captions go with their pictures.`)
     }
     for (const [index, c] of cards.entries()) {
       const target = section.cards[index]!
       if (target.kind === 'image') {
-        if (c.surface) throw Error('Use background to style a caption. Surface is for text cards.')
-        if (c.background && !target.caption) throw Error(`Card ${index + 1} in “${f.name}” needs a caption to use a background.`)
+        if (c.surface) throw Error('Use background to style a caption. Use surface only on standalone text.')
+        if (c.background && !target.caption) throw Error(`Item ${index + 1} in “${f.name}” needs a caption to use a background.`)
       }
       if (c.surface === 'card' && c.background === 'transparent') throw Error('Use bare text for a transparent background.')
       if (f.freeform) {
-        if (c.left === undefined || c.top === undefined || c.width === undefined) throw Error(`Give each freeform card in “${f.name}” a left, top and width.`)
+        if (c.left === undefined || c.top === undefined || c.width === undefined) throw Error(`Give each freeform item in “${f.name}” a left, top and width.`)
       } else if (c.left !== undefined || c.top !== undefined || c.width !== undefined) {
-        throw Error(`Set freeform to true in “${f.name}” to position individual cards.`)
+        throw Error(`Set freeform to true in “${f.name}” to position individual items.`)
       }
     }
     frames.set(f.name, f)

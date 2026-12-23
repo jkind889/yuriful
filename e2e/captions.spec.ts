@@ -213,7 +213,7 @@ test('a caption changes frames with its image even if its own centre is outside'
   await select(page, 'next')
   await expect(page.getByTestId('frame-item-count')).toHaveText('2 items')
   await button(page, 'Select with contents').click()
-  await expect(inspector(page).locator('.inspector-title')).toHaveText('3 objects')
+  await expect(inspector(page).locator('.inspector-title')).toHaveText('3 items')
   await undoRedo(page, before, moved)
 })
 
@@ -279,7 +279,7 @@ test('layout excludes a caption when its image is selected and detaches when lay
   await button(page, 'Align right edges').click()
   const aligned = await savedAfter(page, (doc) => object(doc, 'front').left !== 210)
   expectUnder(aligned)
-  await expect(inspector(page).locator('.inspector-title')).toHaveText('3 objects')
+  await expect(inspector(page).locator('.inspector-title')).toHaveText('3 items')
   await undoRedo(page, spaced, aligned, false)
   await select(page, 'caption', 'notes')
   await button(page, 'Align right edges').click()

@@ -50,8 +50,8 @@ function additionWords(item: AddFrameItem | AddTextItem, hash: Hash): string {
   if (item.color) details.push(`color ${item.color}`)
   if (item.align) details.push(`align ${item.align}`)
   if (item.background) details.push(`${item.background} background`)
-  if (item.surface) details.push(item.surface === 'bare' ? 'bare text' : 'on a card')
-  const what = item.note === undefined ? 'a text' : `a card of notes/${at || details.length ? escapeWords(item.note) : item.note}`
+  if (item.surface) details.push(item.surface === 'bare' ? 'bare text' : 'on paper')
+  const what = item.note === undefined ? 'text' : `the note “notes/${at || details.length ? escapeWords(item.note) : item.note}”`
   return `adds ${what}${where}${details.length ? ', ' + details.join(', ') : ''}`
 }
 
@@ -80,6 +80,7 @@ export function itemWords(item: ProposalItem, hash: Hash = asWritten): string {
       const changes = Object.entries(item.style).map(([key, value]) => {
         if (key === 'font') return `font ${escapeWords(item.fontName ?? String(value))}`
         if (key === 'fontSize') return `size ${value}`
+        if (key === 'surface') return value === 'card' ? 'paper' : 'bare text'
         if (key === 'align') return `align ${value}`
         return `${key} ${value}`
       })

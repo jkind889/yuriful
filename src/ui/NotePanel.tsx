@@ -6,7 +6,7 @@ import { SETTLE_ON_LEAVE } from '../editor/settleOnLeave.ts'
 
 const timeOf = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
-/** N16: Turn into note, and the name field it opens, filled in from the first line (T1). */
+/** N16: Create Markdown note, and the name field it opens, filled in from the first line (T1). */
 function TurnIntoNote({ editor, note }: { editor: Editor; note: NoteSelectionInfo }) {
   const [name, setName] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -42,7 +42,7 @@ function TurnIntoNote({ editor, note }: { editor: Editor; note: NoteSelectionInf
   if (name === null) {
     return (
       <button type="button" className="secondary-btn inspector-btn" disabled={!note.canTurnInto} onClick={() => void open()}>
-        Turn into note
+        Create Markdown note
       </button>
     )
   }

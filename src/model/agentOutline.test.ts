@@ -132,8 +132,8 @@ describe('parseOutline: text cards (O1, O2)', () => {
     expect(f!.cards[0]).toEqual({ kind: 'text', content: { text: 'Just words.' } })
   })
 
-  it('refuses Markdown a card would keep only as written, saying what and where', () => {
-    expect(refused('## A\nok\n\n| a | b |\n| - | - |\n| 1 | 2 |')).toMatch(/card starting on line 2 holds a table on line 4/)
+  it('refuses Markdown a text box would keep only as written, saying what and where', () => {
+    expect(refused('## A\nok\n\n| a | b |\n| - | - |\n| 1 | 2 |')).toMatch(/text box starting on line 2 holds a table on line 4/)
     expect(refused('## A\n<div>hi</div>')).toMatch(/HTML/)
     expect(refused('## A\nwords <b>bold</b>')).toMatch(/HTML/)
     expect(refused('## A\n<!-- note -->')).toMatch(/HTML/)
@@ -145,7 +145,7 @@ describe('parseOutline: text cards (O1, O2)', () => {
   })
 
   it('refuses a card over the text bounds', () => {
-    expect(refused(`## A\n${'word '.repeat(110_000)}`)).toMatch(/holds more|more words than a card/)
+    expect(refused(`## A\n${'word '.repeat(110_000)}`)).toMatch(/holds more|more words than a text box/)
   })
 })
 
@@ -193,7 +193,7 @@ describe('parseOutline: pictures and captions (rule 51, O5)', () => {
     expect(refused('## L\n![a](a.jpg)\nplain words')).toMatch(/only an italic caption/)
     expect(refused('## L\n- ![a](a.jpg)')).toMatch(/picture inside other words|Markdown Yuriful cannot keep/)
     expect(refused('## L\n- ![a](https://x.y/a.jpg)')).toMatch(/picture inside other words/)
-    expect(refused('## L\n> ![a](a.jpg)')).toMatch(/card starting on line 2/)
+    expect(refused('## L\n> ![a](a.jpg)')).toMatch(/text box starting on line 2/)
     expect(refused('## L\n![a][r]\n\n[r]: a.jpg')).toMatch(/by reference/)
     expect(refused('## L\n![a](a.jpg "title")')).toMatch(/has a title/)
   })

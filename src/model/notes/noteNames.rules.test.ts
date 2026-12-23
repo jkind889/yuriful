@@ -5,7 +5,7 @@ import { noteFileName, sanitizeNoteName, suggestNoteName } from './noteNames.ts'
 const FORBIDDEN_WIN_CHARS = /[<>:"/\\|?*]/
 const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])$/i
 
-describe('T1 / N8: worked examples table (note file names on Turn into note)', () => {
+describe('T1 / N8: worked examples table (note file names on Create Markdown note)', () => {
   it('row 1: Sleeve ideas -> Sleeve ideas (.md)', () => {
     expect(suggestNoteName('Sleeve ideas', new Set())).toBe('Sleeve ideas')
     expect(noteFileName('Sleeve ideas', new Set())).toBe('Sleeve ideas.md')

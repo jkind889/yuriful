@@ -57,7 +57,7 @@ export type Destination =
   | { kind: 'here'; id: string }
   /** On other boards only: one place per board, each opened by its address. */
   | { kind: 'away'; places: Place[] }
-  /** A note on no board: Add note here. */
+  /** A note on no board: Insert note here. */
   | { kind: 'unplaced'; path: string }
   /** A note that does not exist: following the link makes it (X4). */
   | { kind: 'new-note'; name: string }
@@ -305,7 +305,7 @@ type Choice =
   | { kind: 'unplaced'; source: string; title: string; path: string }
   | { kind: 'message'; source: string; message: string }
 
-/** A short list beside the card a link was followed from: the boards it is on, Add note here, or why nothing happened. */
+/** A short list beside the card a link was followed from: the boards it is on, Insert note here, or why nothing happened. */
 function ChoicePopover({ choice, onPlace, onClose }: { choice: Choice; onPlace: (path: string) => void; onClose: () => void }) {
   const box = useRef<HTMLDivElement>(null)
   const [at, setAt] = useState<{ left: number; top: number } | null>(null)
@@ -371,7 +371,7 @@ function ChoicePopover({ choice, onPlace, onClose }: { choice: Choice; onPlace: 
             </ul>
           ) : (
             <button type="button" className="secondary-btn inspector-btn" onClick={() => onPlace(choice.path)}>
-              Add note here
+              Insert note here
             </button>
           )}
         </>
@@ -400,7 +400,7 @@ function LinkedFrom({ sources, current, onGo, onPlace }: { sources: readonly Lin
                 <div className="linked-entry linked-unplaced">
                   <span className="linked-name">{s.label}</span>
                   <button type="button" className="text-btn linked-add" onClick={() => onPlace(to.path)}>
-                    Add note here
+                    Insert note here
                   </button>
                 </div>
               ) : to?.kind === 'away' && to.places.length === 1 ? (

@@ -210,7 +210,7 @@ test.describe('locked things and frames', () => {
     // "Select with contents" takes the frame and the unlocked member only.
     await row(page, 'A').click()
     await inspector(page).getByRole('button', { name: 'Select with contents', exact: true }).click()
-    await expect(title(page)).toHaveText('2 objects')
+    await expect(title(page)).toHaveText('2 items')
     await expect.poll(() => selectedRows(page)).toEqual(['u', 'A'])
     // Dragging that selection (by u) still carries the locked member, exactly once.
     await drag(page, o.at(420, 340), o.at(470, 360))
@@ -371,7 +371,7 @@ test.describe('saving, reloading and the three ways to lock', () => {
     await expect.poll(() => lockedRows(page)).toEqual([])
     await row(page, 'A').click()
     await row(page, 'B').click({ modifiers: ['Control'] })
-    await expect(title(page)).toHaveText('2 objects')
+    await expect(title(page)).toHaveText('2 items')
     await undoButton(page).click()
     await expect.poll(() => lockedRows(page)).toEqual(['A'])
     await expect.poll(() => selectedRows(page)).toEqual(['B'])

@@ -297,7 +297,7 @@ test.describe('the layer list', () => {
     // Sending everything selected to the back never puts content behind the frame.
     await row(page, 'loose').click({ modifiers: ['Control'] })
     await row(page, 'f1').click({ modifiers: ['Control'] })
-    await expect(title(page)).toHaveText('3 objects')
+    await expect(title(page)).toHaveText('3 items')
     await page.keyboard.press('Control+[')
     await expect.poll(() => rowIds(page)).toEqual(['o1', 'loose', 'f1'])
     await page.keyboard.press('[')
@@ -325,7 +325,7 @@ test.describe('the layer list', () => {
     await row(page, 'f1').click()
     await row(page, 'o1').click({ modifiers: ['Control'] })
     await row(page, 'loose').click({ modifiers: ['Shift'] })
-    await expect(title(page)).toHaveText('3 objects')
+    await expect(title(page)).toHaveText('3 items')
     await expect.poll(() => selectedRows(page)).toEqual(['loose', 'o1', 'f1'])
 
     // Grab the selection on o1 (a member) and move it by (40, 30).

@@ -159,7 +159,7 @@ test('X1, X3, X5 a note links back to the wired card and an unplaced note, then 
     const panel = page.locator('.inspector')
     await expect(panel).toContainText('Linked from')
     await expect(panel).toContainText('Back cover')
-    await panel.locator('.linked-unplaced').filter({hasText:'Pressing'}).getByRole('button', {name:'Add note here'}).click()
+    await panel.locator('.linked-unplaced').filter({hasText:'Pressing'}).getByRole('button', {name:'Insert note here'}).click()
     await expect(field(page, 'File')).toHaveValue('Pressing')
     await expect.poll(() => read().objects.length).toBe(3)
     const added = read().objects.find(o => o.type === 'text' && o.noteFile === 'Pressing.md')!

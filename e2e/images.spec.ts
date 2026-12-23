@@ -461,7 +461,7 @@ test.describe('a multi-selection with a cropped image', () => {
     const crop = { x: 30, y: 20, width: 150, height: 100 }
     const o = await openSeeded(page, [], [image('P', 200, 150, { crop }), image('Q', 500, 150, { assetId: 'q2' })], [PAT, OTHER])
     await page.keyboard.press(SELECT_ALL)
-    await expect(title(page)).toHaveText('2 objects')
+    await expect(title(page)).toHaveText('2 items')
     await drag(page, o.at(275, 200), o.at(315, 240))
     let stored = await storedWhen(page, (d) => obj(d, 'P').left === 240)
     expect(obj(stored, 'P')).toEqual(image('P', 240, 190, { crop }))

@@ -4,7 +4,7 @@
  * "Agent tools (step 4d)" under "Fixed for the tests" in docs/agent-canvas-slice-4-plan.md; Slice 6
  * plan, rule L11):
  *
- *   npm run --silent yuriful -- <folder> boards | outline <board> | read <board> [<frame or card>] | find <words…>
+ *   npm run --silent yuriful -- <folder> boards | outline <board> | read <board> [<frame or item>] | find <words…>
  *                                        | live | picture <target> [--board <board>] [--no-labels] [--width <n>] [--out <file>]
  *                                        | propose <board> --reason <line> --file <changes.json> | proposals [<board>] [--all]
  *                                        | create-board --file <board.json>
@@ -69,16 +69,16 @@ export const USAGE = [
   '',
   'Reads a Yuriful folder and prints Markdown. Some commands can write. On agent-created boards with',
   'Allow direct edits enabled, propose and follow-up apply eligible changes directly. Otherwise only',
-  'follow-up can add cards and edit untouched items directly on closed agent-created boards.',
+  'follow-up can add items and edit untouched items directly on closed agent-created boards.',
   'claim, answer and ask keep their words beside the board.',
   'claim-images and describe-image keep claims and agent descriptions with the images. capture, sort-stash',
   'and propose-capture work on Stash. The owner decides what goes on a board.',
   '',
   '  boards                          every board, most recently changed first',
   '  outline <board>                 a board\'s frames and what each holds',
-  '  read <board> [<frame or card>]  a board, or one frame or card of it, by its id or a frame\'s name;',
-  '                                  a note card shows its note\'s words as they are now',
-  '  find <words…>                   every card, caption, frame, image and title that holds all the words, in',
+  '  read <board> [<frame or item>]  a board, or one frame or item of it, by its id or a frame\'s name;',
+  '                                  notes show the current words from their Markdown files',
+  '  find <words…>                   every item, caption, frame and title that holds all the words, in',
   '                                  any order; a word also matches inside a longer word (“rain” finds “grain”);',
   '                                  the words need not be on one line, and the first line holding one is shown;',
   '                                  put words in double quotes to find them together; notes on no board are',
@@ -102,17 +102,17 @@ export const USAGE = [
   '      --file <board.json>         a JSON file holding title, request, outline and optional style, as create_board',
   '                                  takes them: the request in one line; in the outline each "## " heading is a',
   '                                  frame, "layout: masonry" (or column, grid, rows) under it sets its layout, a',
-  '                                  smaller heading with its words or a list is one card, ![description](image) is',
+  '                                  smaller heading with its words or a list is one text box, ![description](image) is',
   '                                  a picture from a file (a full path, or relative to the folder you run this in)',
   '                                  or a public web address, an italic line under it its caption, and',
   '                                  "links to: Name" wires the frame to the frame of that name',
-  '  requests [<board>]              the requests the owner pinned for agents on a board, or on every board,',
+  '  requests [<board>]              agent requests from the owner on a board, or on every board,',
   '                                  with which agent has claimed each; needs Yuriful running, as all five below',
   '  claim <board> <id>              claim a request, so the owner and other agents see you have it',
   '  answer <board> <id>             answer a request; the words show under it, and the board stays unchanged',
   '      --file <answer.json>        a JSON object with "words" and an optional "proposal" id',
   '                                  for three arrangements, give "words" and "arrangements" with three ids',
-  '  ask <board>                     pin a question for the owner beside frames or cards; the board stays unchanged',
+  '  ask <board>                     ask the owner about frames or items without changing the board',
   '      --file <question.json>      a JSON file holding { "items", "words", "choices" }: items lists ids or',
   '                                  label codes, and choices the answers the owner can choose from',
   '  replies [<board>]               the owner\'s answers to the questions you asked, on a board or on every board',
@@ -499,7 +499,7 @@ function parse(rest: readonly string[]): Asked {
   if ((c === 'boards' || c === 'mcp' || c === 'live') && args.length > 0) throw new Refusal(`${c} takes nothing after it.`)
   if ((c === 'outline' || c === 'read') && args.length === 0) throw new Refusal(`${c} needs a board: its file or its title.`)
   if (c === 'outline' && args.length > 1) throw new Refusal('outline takes one board. Put a name that holds spaces in quotes.')
-  if (c === 'read' && args.length > 2) throw new Refusal('read takes a board and at most one frame or card. Put a name that holds spaces in quotes.')
+  if (c === 'read' && args.length > 2) throw new Refusal('read takes a board and at most one frame or item. Put a name that holds spaces in quotes.')
   if (c === 'find' && args.join('').trim() === '') throw new Refusal('find needs the words to look for.')
   switch (c) {
     case 'boards':
@@ -644,9 +644,9 @@ export async function run(argv: readonly string[], io: Io): Promise<number> {
     if (pins.length) {
       try {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yuriful-pins-'))
-        pins.forEach((pin, i) => io.out('Pin ' + (i + 1) + ' ' + writePicture(pin, path.join(dir, (i + 1) + '.png'))))
+        pins.forEach((pin, i) => io.out('Annotation ' + (i + 1) + ' ' + writePicture(pin, path.join(dir, (i + 1) + '.png'))))
       } catch {
-        io.err('Could not write the pinned regions to the temporary folder.\n')
+        io.err('Could not write the annotated regions to the temporary folder.\n')
         return 1
       }
     }

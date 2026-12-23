@@ -179,7 +179,7 @@ This folder is a Yuriful vault: boards of images and text arranged on a canvas. 
 
 A board's Markdown begins with the line \`<!-- Written by Yuriful from "<name>.board.jsonl". Changes made to this file are not read. -->\`. A \`.md\` in \`boards/\` that begins otherwise is the owner's own file. A board with no Markdown of its own can be read with the commands below.
 
-In a board's Markdown, \`## \` headings are frames, in the order a person would read them. Under each come its cards. Every frame and card ends with a line \`^id\`: use that id to say which one you mean. \`## Not in a frame\` holds the cards that belong to no frame. A note placed on the board is one line, such as \`Note: notes/<name>.md, "<its first line>"\`: read its file for the rest.
+In a board's Markdown, \`## \` headings are frames, in the order a person would read them. Under each come its items. Every frame and item ends with a line \`^id\`: use that id to say which one you mean. \`## Not in a frame\` holds the items that belong to no frame. A note placed on the board is one line, such as \`Note: notes/<name>.md, "<its first line>"\`: read its file for the rest.
 
 To read without opening files, from Yuriful's own folder:
 
@@ -188,7 +188,7 @@ To read without opening files, from Yuriful's own folder:
     npm run --silent yuriful -- <this folder> read <board> [<frame name or id>]
     npm run --silent yuriful -- <this folder> find <words>
 
-With Yuriful running, create_board makes a board from a Markdown outline and rename_board changes a board’s title and file name. By default, propose_changes waits for approval and follow_up can edit untouched cards on a closed agent-created board. With Allow direct edits enabled, both tools apply eligible changes immediately, even to cards the owner edited. Changes to file-backed notes and changes sent while a tab is busy wait for approval.
+With Yuriful running, create_board makes a board from a Markdown outline and rename_board changes a board’s title and file name. By default, propose_changes waits for approval and follow_up can edit untouched items on a closed agent-created board. With Allow direct edits enabled, both tools apply eligible changes immediately, even to items the owner edited. Changes to file-backed notes and changes sent while a tab is busy wait for approval.
 
 Use capture to save a picture, video, web link or words to Stash. list_stash shows what is waiting. sort_stash groups items. Use propose_capture to suggest a place on a board. The owner decides whether to place it.
 

@@ -226,7 +226,7 @@ export function ageWords(ms: number): string {
 }
 
 function legendLines(legend: readonly LiveLegendEntry[], board: DiskBoard | null, folder: string): string[] {
-  if (legend.length === 0) return ['No frame or card in it has a label yet.']
+  if (legend.length === 0) return ['No frame or item in it has a label yet.']
   const named = board ? namedItems(folder, board.doc) : null
   return ['Labels drawn on it:', ...legend.map((e) => {
     const n = named?.byId.get(e.id)

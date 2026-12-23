@@ -141,7 +141,7 @@ describe('A19 with Y3: a caption as the place stands for its picture', () => {
       { kind: 'add-text', words: 'Keep this', place: { in: 'fc' } },
     ])
     expect(accepted.applied).toEqual([2])
-    expect(accepted.notApplied).toEqual([{ n: 1, why: 'The frame layout keeps this card at its current size.' }])
+    expect(accepted.notApplied).toEqual([{ n: 1, why: 'The frame layout keeps this item at its current size.' }])
     expect(find(accepted.board, 'photo')).toMatchObject({ scaleX: 0.67, scaleY: 0.67 })
   })
 

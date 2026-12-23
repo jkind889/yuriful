@@ -38,7 +38,7 @@ function name(rec: ObjectRecord | FrameRecord) {
 
 function style(rec: FrameRecord | TextRecord) {
   if (!('type' in rec)) return rec.fill?.toLowerCase() ?? 'default'
-  return `${rec.font ?? DEFAULT_FONT}, ${rec.fontSize} px, ${rec.color?.toLowerCase() ?? DEFAULT_TEXT_COLOR}, ${rec.surface ?? 'bare'}, ${rec.captionBackground?.toLowerCase() ?? 'default'} background`
+  return `${rec.font ?? DEFAULT_FONT}, ${rec.fontSize} px, ${rec.color?.toLowerCase() ?? DEFAULT_TEXT_COLOR}, ${rec.surface === 'card' ? 'paper' : 'bare'}, ${rec.captionBackground?.toLowerCase() ?? 'default'} background`
 }
 
 function luminance(r: number, g: number, b: number) {
@@ -320,7 +320,7 @@ export async function checkPreview(
         if (style(old) === value) continue
       }
       warnings.push('type' in rec
-        ? `Text “${name(rec)}” uses ${value}, unlike any other text card on the board. Fine if intended.`
+        ? `Text “${name(rec)}” uses ${value}, unlike any other text box on the board. Fine if intended.`
         : `Frame “${name(rec)}” uses fill ${value}, which no other frame on the board uses. Fine if intended.`)
     }
   }

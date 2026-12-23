@@ -1,9 +1,4 @@
-/**
- * Rules T56: `itemWords` moves from `server/agentProposals.ts` into `src/model/proposals/index.ts`
- * without changing what it says for any item. Every expected string below was recorded from
- * `server/agentProposals.ts` before the move and pinned as a literal across every kind, place
- * variant, label fallback (`#name`, `^anchor`), and `escapeWords` case.
- */
+/** T56: the agent and Proposals panel share the same descriptions of each change. */
 import { describe, expect, it } from 'vitest'
 import type { ObjectRecord } from '../types.ts'
 import { changeRefs, itemWords } from './index.ts'
@@ -29,12 +24,12 @@ const CASES: ReadonlyArray<{ name: string; item: ProposalItem; expected: string 
   {
     name: 'add-text plain wherever it fits',
     item: { n: 1, kind: 'add-text', words: 'Hello world' },
-    expected: 'adds a text wherever it fits',
+    expected: 'adds text wherever it fits',
   },
   {
     name: 'add-text plain in frame',
     item: { n: 2, kind: 'add-text', words: 'Hello', place: { in: 'f-sleeves' }, labels: { 'f-sleeves': '“Sleeves” (F3)' } },
-    expected: 'adds a text in “Sleeves” (F3)',
+    expected: 'adds text in “Sleeves” (F3)',
   },
   {
     name: 'add-text plain in frame after item',
@@ -45,29 +40,40 @@ const CASES: ReadonlyArray<{ name: string; item: ProposalItem; expected: string 
       place: { in: 'f-sleeves', after: 'im-cover' },
       labels: { 'f-sleeves': '“Sleeves” (F3)', 'im-cover': '“First pressing sleeve” (K4)' },
     },
-    expected: 'adds a text in “Sleeves” (F3), after “First pressing sleeve” (K4)',
+    expected: 'adds text in “Sleeves” (F3), after “First pressing sleeve” (K4)',
   },
   {
     name: 'add-text plain below item',
     item: { n: 4, kind: 'add-text', words: 'Hello', place: { below: 'tx-loose' }, labels: { 'tx-loose': '“Gatefold stock” (X9)' } },
-    expected: 'adds a text below “Gatefold stock” (X9)',
+    expected: 'adds text below “Gatefold stock” (X9)',
   },
   {
     name: 'add-text plain beside #name',
     item: { n: 5, kind: 'add-text', words: 'Hello', place: { beside: '#card1' } },
-    expected: 'adds a text beside #card1',
+    expected: 'adds text beside #card1',
   },
   {
     name: 'add-text plain below raw id without label',
     item: { n: 6, kind: 'add-text', words: 'Hello', place: { below: 'tx-no_label!9' } },
-    expected: 'adds a text below ^tx-nolabel9',
+    expected: 'adds text below ^tx-nolabel9',
   },
 
-  // add-text: card of a note, with and without place
+  {
+    name: 'paper on new text',
+    item: { n: 1, kind: 'add-text', words: 'Hello', surface: 'card' },
+    expected: 'adds text wherever it fits, on paper',
+  },
+  {
+    name: 'paper on existing text',
+    item: { n: 2, kind: 'style', item: 't', target: 'text', style: { surface: 'card' }, saw: { surface: 'bare' } },
+    expected: 'styles ^t with paper',
+  },
+
+  // add-text: existing note, with and without place
   {
     name: 'add-text note wherever it fits',
     item: { n: 7, kind: 'add-text', note: 'Liner notes.md' },
-    expected: 'adds a card of notes/Liner notes.md wherever it fits',
+    expected: 'adds the note “notes/Liner notes.md” wherever it fits',
   },
   {
     name: 'add-text note in frame',
@@ -78,7 +84,7 @@ const CASES: ReadonlyArray<{ name: string; item: ProposalItem; expected: string 
       place: { in: 'f-notes' },
       labels: { 'f-notes': '“Notes” (F4)' },
     },
-    expected: 'adds a card of notes/album/Track list.md in “Notes” (F4)',
+    expected: 'adds the note “notes/album/Track list.md” in “Notes” (F4)',
   },
 
   // add-image: with and without caption, with and without place
@@ -306,14 +312,14 @@ describe('T67: the panel writes a reference to what the same proposal adds as ch
   ]
   const proposal = { id: 'p-67', items } as unknown as Proposal
   const cases: ReadonlyArray<{ name: string; item: ProposalItem; agent: string; panel: string }> = [
-    { name: 'place in', item: items[1]!, agent: 'adds a text in #batch-a', panel: 'adds a text in change 1' },
+    { name: 'place in', item: items[1]!, agent: 'adds text in #batch-a', panel: 'adds text in change 1' },
     {
       name: 'place in … after',
       item: { n: 5, kind: 'add-image', asset: 'img-b', sourceWidth: 400, sourceHeight: 300, caption: 'Proof', place: { in: '#batch-a', after: '#first' } },
       agent: 'adds an image with a caption in #batch-a, after #first',
       panel: 'adds an image with a caption in change 1, after change 2',
     },
-    { name: 'place below', item: { n: 6, kind: 'add-text', words: 'Under', place: { below: '#cover' } }, agent: 'adds a text below #cover', panel: 'adds a text below change 3' },
+    { name: 'place below', item: { n: 6, kind: 'add-text', words: 'Under', place: { below: '#cover' } }, agent: 'adds text below #cover', panel: 'adds text below change 3' },
     { name: 'place beside', item: items[3]!, agent: 'adds the frame “Side” beside #batch-a', panel: 'adds the frame “Side” beside change 1' },
     { name: 'a wire’s two ends', item: { n: 7, kind: 'add-wire', from: '#batch-a', to: '#side', arrow: true }, agent: 'joins #batch-a to #side with a wire that ends in an arrow', panel: 'joins change 1 to change 4 with a wire that ends in an arrow' },
     {

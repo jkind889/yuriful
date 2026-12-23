@@ -197,7 +197,7 @@ describe('non-blocking warnings', () => {
     const result = await check(board(objects, frames.map(f => ({ ...f, left: 500 }))))
     expect(result).toEqual({ refusals: [], warnings: [
       'Frame “Hero” uses fill #223344, which no other frame on the board uses. Fine if intended.',
-      'Text “Opening” uses mono, 16 px, #001122, card, #ffffff background, unlike any other text card on the board. Fine if intended.',
+      'Text “Opening” uses mono, 16 px, #001122, paper, #ffffff background, unlike any other text box on the board. Fine if intended.',
     ] })
     expect(await check(board([text, other], [frame, detail]))).toEqual(clear)
     expect((await check(board([], [frame, { ...detail, fill: '#223344' }]))).warnings).toHaveLength(2)

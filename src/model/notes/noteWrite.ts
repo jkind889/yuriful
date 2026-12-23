@@ -947,7 +947,7 @@ export function writeNoteMarkdown(doc: NoteDocument, original?: NoteDocument): s
   return parts.join('')
 }
 
-// ---- Turn into note helpers (Spec T4, N5) ---------------------------------------------------
+// ---- Create Markdown note helpers (Spec T4, N5) ---------------------------------------------------
 
 const sameBoardRun = (a: InlineRun, b: InlineRun): boolean =>
   a.bold === b.bold && a.italic === b.italic && a.underline === b.underline && a.strike === b.strike && a.code === b.code && a.font === b.font && a.link === b.link && a.url === b.url

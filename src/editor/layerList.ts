@@ -64,7 +64,7 @@ export function computeLayers(
     const frameName = owner !== undefined ? (frameNames.get(owner) ?? null) : null
     if (text !== undefined) {
       // A kept text with no characters (only a divider or a ticked box) is listed as `Text`, as an unnamed image is as `Image`.
-      content.push({ id, kind: 'text', label: textLabel(text) || 'Text', selected: selected.has(o), frameName, locked: isLocked(o) })
+      content.push({ id, kind: 'text', label: textLabel(text) || (td?.noteFile ? 'Note' : 'Text'), selected: selected.has(o), frameName, locked: isLocked(o) })
     } else {
       const rec = toRecord(o)
       if (!rec || rec.type === 'text') continue

@@ -364,8 +364,8 @@ const KIND_WORDS: Readonly<Record<string, string>> = {
   definition: 'a link definition',
   headingLevel4to6: 'a heading below level 3',
   depthLimit: 'lists or quotes nested too deeply',
-  oversized: 'more words than a card can hold',
-  overBounds: 'more words than a card can hold',
+  oversized: 'more words than a text box can hold',
+  overBounds: 'more words than a text box can hold',
 }
 
 /** Why the words of a card starting at `first` cannot be stored. */
@@ -377,12 +377,12 @@ function textProblem(words: string, first: RootContent): string {
       return undefined
     },
   })
-  if (frameLink) return `the card starting on ${at(first)} links to a frame with #^; join frames with links to: lines instead.`
+  if (frameLink) return `the text box starting on ${at(first)} links to a frame with #^; join frames with links to: lines instead.`
   const kept = keptAsWritten(doc.blocks)
   if (kept) {
     const kind = kept.type === 'rawBlock' ? kept.kind : kept.type === 'htmlComment' ? 'html' : 'image'
     const line = kept.span ? lineOf(first) + kept.span.startLine : lineOf(first)
-    return `the card starting on ${at(first)} holds ${KIND_WORDS[kind] ?? `Markdown Yuriful cannot keep (${kind})`} on line ${line}.`
+    return `the text box starting on ${at(first)} holds ${KIND_WORDS[kind] ?? `Markdown Yuriful cannot keep (${kind})`} on line ${line}.`
   }
-  return `the card starting on ${at(first)} holds more than a card can.`
+  return `the text box starting on ${at(first)} holds more than one text box can fit.`
 }

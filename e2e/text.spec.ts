@@ -706,7 +706,7 @@ test.describe('changing the size of a formatted text', () => {
     // Select with contents and corner-scale.
     await page.mouse.click(at(60, 36).x, at(60, 36).y) // the frame's label
     await page.getByRole('button', { name: 'Select with contents' }).click()
-    await expect(page.locator('.inspector-title')).toHaveText('2 objects')
+    await expect(page.locator('.inspector-title')).toHaveText('2 items')
     await drag(page, at(750, 550), at(575, 425), { steps: 10 }) // the bottom-right corner, inwards
     const scaled = await storedWhen(page, (d) => d.frames![0]!.width !== 700)
     const k = scaled.frames![0]!.width / 700

@@ -49,7 +49,7 @@ import {
 } from './icons.tsx'
 
 function kindHeading(s: SelectionInfo) {
-  if (s.kind === 'multiple') return `${s.count} objects`
+  if (s.kind === 'multiple') return `${s.count} items`
   if (s.kind === 'text') return s.note?.path != null ? 'Note' : 'Text'
   return { frame: 'Frame', wire: 'Wire', video: 'Video', image: 'Image' }[s.kind]
 }
@@ -883,7 +883,7 @@ export function Inspector({ editor, selection, cropping, onReplace, frames, anno
 
       {annotate && (canAsk || (selection.kind === 'image' && !selection.locked)) && (
         <div className="annotation-actions">
-          {selection.kind === 'image' && !selection.locked && <button type="button" className="secondary-btn" onClick={() => annotate('pin')}>Pin note</button>}
+          {selection.kind === 'image' && !selection.locked && <button type="button" className="secondary-btn" onClick={() => annotate('pin')}>Annotation</button>}
           {canAsk && <button type="button" className="secondary-btn" onClick={() => annotate('request')}>Ask agent</button>}
           {canAsk && selection.kind === 'image' && <button type="button" className="text-btn" onClick={() => annotate('area')}>Ask about an area</button>}
         </div>
