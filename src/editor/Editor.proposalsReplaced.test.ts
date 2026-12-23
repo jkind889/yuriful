@@ -133,3 +133,108 @@ it('accepts as before when Yuriful cannot be reached', async () => {
   expect((await t.editor.acceptProposal('p-1')).applied).toEqual([1])
   expect(t.words()).toBe(1)
 })
+
+it('does not undo row 2 when a delayed refusal for row 1 arrives after row 2 succeeds', async () => {
+  const doc = makeMoodboardDoc()
+  const p = buildProposal(doc, [
+    { kind: 'add-text', words: 'Row one text' },
+    { kind: 'add-text', words: 'Row two text' },
+  ], { id: 'p-multi' })
+  const env = await setupProposalEditor(host, { doc, proposals: [p] })
+  editor = env.editor
+  const row1Answer = env.fakeProposals.enqueueDecideDeferred()
+  const row2Answer = env.fakeProposals.enqueueDecideDeferred()
+  let row1RejectedOnServer = false
+  env.fakeProposals.api.find = async () => row1RejectedOnServer
+    ? {
+        ...p,
+        items: [
+          { ...p.items[0]!, outcome: { state: 'rejected', at: 1 } },
+          { ...p.items[1]!, outcome: { state: 'accepted', at: 2, made: env.fakeProposals.decideCalls[1]?.outcomes[0]?.made } },
+        ],
+      }
+    : p
+
+  expect((await env.editor.acceptProposal('p-multi', [1])).applied).toEqual([1])
+  expect((await env.editor.acceptProposal('p-multi', [2])).applied).toEqual([2])
+  // Row 2 succeeds first, then row 1's delayed refusal arrives: it MUST NOT undo row 2.
+  row1RejectedOnServer = true
+  row2Answer.resolve({ ok: true, proposal: { ...p, items: [p.items[0]!, { ...p.items[1]!, outcome: { state: 'accepted', at: 2 } }] } })
+  await tick()
+  row1Answer.resolve({ ok: false, error: 'invalid-outcomes', refusals: ['Row 1 was already rejected.'] })
+  for (let i = 0; i < 4; i++) await tick()
+
+  const texts = env.getDoc().objects.filter((o) => o.type === 'text').map((o) => o.text)
+  expect(texts).toContain('Row two text')
+  expect(env.editor.getState().notice?.message).toContain('still on the board')
+})
+
+it('still rolls back when the decision response was lost and the proposal disappeared because it was superseded', async () => {
+  const t = await open(async () => t.p)
+  t.fakeProposals.enqueueDecide(async () => { throw new VaultUnreachableError() })
+  expect((await t.editor.acceptProposal('p-1')).applied).toEqual([1])
+  await tick()
+  expect(t.words()).toBe(1)
+
+  // Proposal disappears from active list (superseded remotely) before resend runs.
+  t.replaced()
+  t.fakeProposals.enqueueDecide(async () => superseded)
+  t.editor.proposalsChanged('Studio sleeves.board.jsonl')
+  for (let i = 0; i < 5; i++) await tick()
+
+  expect(t.fakeProposals.decideCalls).toHaveLength(2)
+  expect(t.words()).toBe(0)
+  expect(t.notice()).toContain('undone')
+})
+
+it('removes an unbacked video from a refused Accept after a later edit so the board stays savable', async () => {
+  const doc = makeMoodboardDoc()
+  const p: ListedProposal = {
+    ...buildProposal(doc, [{ kind: 'add-text', words: 'seed' }], { id: 'p-vid' }),
+    items: [{
+      kind: 'add-video', n: 1, asset: 'vid-fresh-1', posterAsset: 'img-poster-1',
+      sourceWidth: 320, sourceHeight: 180, durationSec: 2.5, posterTimeSec: 0, caption: 'Dusk study',
+    }],
+  }
+  const env = await setupProposalEditor(host, {
+    doc,
+    proposals: [p],
+  })
+  editor = env.editor
+  // Seed decoded poster (has bytes) and streaming-only video (0 bytes, url only), matching real HttpBoardStore behavior.
+  const posterAsset = { id: 'img-poster-1', name: 'poster.webp', type: 'image/webp', bytes: new Uint8Array([1, 2, 3]).buffer }
+  const videoAsset = { id: 'vid-fresh-1', name: 'clip.webm', type: 'video/webm', bytes: new ArrayBuffer(0), url: '/api/assets/clip.webm' }
+  env.fakeProposals.images.set('img-poster-1', { file: 'poster.webp', asset: posterAsset })
+  env.fakeProposals.api.video = async () => videoAsset
+  env.fakeProposals.listHandler = async () => ({
+    ok: true,
+    proposals: env.fakeProposals.proposals,
+    images: [['img-poster-1', 'poster.webp']],
+    videos: [['vid-fresh-1', 'clip.webm']],
+  })
+  await env.assets.load(posterAsset)
+  await env.assets.loadVideo(videoAsset)
+  env.editor.proposalsChanged('Studio sleeves.board.jsonl')
+  await tick()
+
+  const answer = env.fakeProposals.enqueueDecideDeferred()
+  expect((await env.editor.acceptProposal('p-vid')).applied).toEqual([1])
+  expect(env.getDoc().objects.some((o) => o.type === 'video' && o.assetId === 'vid-fresh-1')).toBe(true)
+
+  // User makes a separate edit before the supersession refusal arrives.
+  env.select('tx-notes')
+  env.editor.deleteSelection()
+  expect(env.getDoc().objects.some((o) => o.id === 'tx-notes')).toBe(false)
+
+  // Now supersession refusal arrives: later edit stays, caption text survives detached, unbacked video is removed.
+  env.fakeProposals.proposals = []
+  answer.resolve(superseded)
+  for (let i = 0; i < 4; i++) await tick()
+
+  const objs = env.getDoc().objects
+  expect(objs.some((o) => o.type === 'video' && o.assetId === 'vid-fresh-1')).toBe(false)
+  expect(objs.some((o) => o.id === 'tx-notes')).toBe(false)
+  const cap = objs.find((o) => o.type === 'text' && o.text === 'Dusk study')
+  expect(cap && cap.type === 'text' && cap.captionOf).toBeUndefined()
+  expect(env.editor.getState().notice?.message).toContain('video was removed')
+})

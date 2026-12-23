@@ -6992,31 +6992,58 @@ export class Editor {
       if (why !== null) return { applied: [], notApplied: outcomes.map(({ n }) => ({ n, why })) }
       pending.taken(id, outcomes)
     } else {
-      this.acceptSteps.delete(id)
-      this.acceptSteps.set(id, { before: scene, after: this.history.current })
+      const acceptId = this.nextAcceptId++
+      const baseIds = new Set(base.objects.map((o) => o.id))
+      const unbackedVideoIds = result.board.objects
+        .filter((o) => o.type === 'video' && !baseIds.has(o.id) && !(this.assets.bytes(o.assetId)?.bytes.byteLength))
+        .map((o) => o.id)
+      this.acceptSteps.set(acceptId, { proposalId: id, before: scene, after: this.history.current, unbackedVideoIds })
       if (this.acceptSteps.size > 20) this.acceptSteps.delete(this.acceptSteps.keys().next().value!)
-      pending.decided(id, outcomes)
+      pending.decided(id, outcomes, acceptId)
     }
     return { applied: result.applied, notApplied: plan.notApplied }
   }
 
-  /** The board before and after the last Accept of each proposal here, to take it back if Yuriful never records it. */
-  private readonly acceptSteps = new Map<string, { before: Scene; after: Scene }>()
-  private readonly refusedAccepts: Array<{ id: string; why: 'superseded' | 'decided' }> = []
+  /** Monotonic key per local Accept batch so a delayed refusal never undoes another row's Accept. */
+  private nextAcceptId = 1
+  /** The board before and after each local Accept batch, to take it back if Yuriful never records it. */
+  private readonly acceptSteps = new Map<number, { proposalId: string; before: Scene; after: Scene; unbackedVideoIds: readonly string[] }>()
+  private readonly refusedAccepts: Array<{ acceptId?: number; id: string; why: 'superseded' | 'decided' }> = []
 
   /**
    * Takes back an Accept that Yuriful refused for good, once nothing is in the middle of happening. The step is
-   * undone only while it is the last thing done to the board. After any later edit the board stays as it is, and
-   * the person is told what is on it.
+   * undone only while it is the last thing done to the board. After any later edit the board stays as it is
+   * (except removing any URL-only videos from the refused Accept whose files may have been cleaned up, so later
+   * edits stay savable), and the person is told what is on it.
    */
   private settleRefusedAccepts() {
     while (this.refusedAccepts.length > 0 && this.canDecide() && this.text.editedTarget() === null) {
-      const { id, why } = this.refusedAccepts.shift()!
-      const step = this.acceptSteps.get(id)
-      this.acceptSteps.delete(id)
+      const { acceptId, id, why } = this.refusedAccepts.shift()!
+      const key = acceptId ?? [...this.acceptSteps.entries()].find(([, s]) => s.proposalId === id)?.[0]
+      const step = key !== undefined ? this.acceptSteps.get(key) : undefined
+      if (key !== undefined) this.acceptSteps.delete(key)
       if (!step || sceneEqual(this.history.current, step.before)) continue
       const lead = why === 'superseded' ? 'This proposal was combined into another one' : 'This proposal was decided on another device'
       if (!sceneEqual(this.history.current, step.after)) {
+        const cur = this.versionBoard()
+        const drop = new Set(step.unbackedVideoIds.filter((vid) => cur.objects.some((o) => o.id === vid && o.type === 'video' && !(this.assets.bytes(o.assetId)?.bytes.byteLength))))
+        if (drop.size > 0) {
+          const objects = cur.objects
+            .filter((o) => !drop.has(o.id))
+            .map((o) => {
+              if (o.type !== 'text' || !o.captionOf || !drop.has(o.captionOf)) return o
+              const next = { ...o }
+              delete next.captionOf
+              delete next.captionSide
+              delete next.captionPosition
+              return next
+            })
+          const wires = cur.wires ? wiresWithout(cur.wires, drop) : undefined
+          this.applyRecords({ frames: cur.frames, objects, ...(wires && wires.length > 0 && { wires }) })
+          this.commit()
+          this.notify('info', `${lead}. Its video was removed so your other edits can save.`)
+          continue
+        }
         this.notify('info', `${lead}. What you accepted is still on the board.`)
         continue
       }
@@ -7300,8 +7327,8 @@ export class Editor {
       takeKeyframe: (asset) => {
         if (!this.assets.get(asset.id)) this.storedKeyframes.set(asset.id, asset)
       },
-      acceptRefused: (id, why) => {
-        this.refusedAccepts.push({ id, why })
+      acceptRefused: (id, why, acceptId) => {
+        this.refusedAccepts.push({ acceptId, id, why })
         this.settleRefusedAccepts()
       },
       changed: () => {

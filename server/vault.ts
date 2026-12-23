@@ -58,6 +58,7 @@ import type { BoardDoc } from '../src/model/types.ts'
 import { followWikiLinks, frameRenames, noteRename } from '../src/model/wikiIndex.ts'
 import type { WikiRename } from '../src/model/wikiLinks.ts'
 import { companionPath, ensureCompanion, proposalCompanion } from './imageCompanion.ts'
+import { activeOf } from '../src/model/proposals/index.ts'
 import type { Proposal } from '../src/model/proposals/index.ts'
 import type { PassArtifacts } from './previewGate.ts'
 import { noBoardPass, noProposalPass, PASS_TTL_MS, placesSomething, reservationOf, waitingChanged } from './previewGate.ts'
@@ -1031,6 +1032,7 @@ export class Vault {
       if (!direct || blocked()) return pending()
       const text = writeBoardFile(direct.board, { ...meta, savedBy: this.device })
       if (!text) return pending()
+      if (artifacts?.reservation !== undefined && placesSomething(draft.changes) && artifacts.reservation !== reservationOf(activeOf(readProposals(this.folder, meta.id)))) return waitingChanged
       if (consumePass && !consumePass(meta.id, cur.rev)) return noProposalPass
       const { proposal } = direct
       const saved = await this.saveNow(slot, { base: cur.rev, rev: sha256(text), text, at: proposal.at }, cur, undefined, { author: { ...proposal.author, run: proposal.run }, blocked })

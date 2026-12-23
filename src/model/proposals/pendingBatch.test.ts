@@ -155,14 +155,12 @@ it.each<FrameLayout>(['column', 'grid', 'masonry', 'rows'])(
     settledShadow.settle(true)
     const settledState = settledShadow.state(start)
     assertPairwiseDisjoint(settledState.objects.map(o => rectOfObj(settledState, o)), `${layout} settled shadow objects`)
-    // For Column, Grid and Masonry, per-proposal resolved boxes (images + captions) are also pairwise disjoint as-is.
-    if (layout !== 'rows') {
-      const resolvedBoxes = batch.proposals.flatMap(p => {
-        const r = p.resolved.get(1) as Extract<ResolvedItem, { kind: 'add-image' }>
-        return [rectOfObj(start, r.record), rectOfObj(start, r.caption!)]
-      })
-      assertPairwiseDisjoint(resolvedBoxes, `${layout} resolved boxes`)
-    }
+    // Per-proposal resolved boxes (images + captions) are pairwise disjoint across ALL arranged layouts, including Rows.
+    const resolvedBoxes = batch.proposals.flatMap(p => {
+      const r = p.resolved.get(1) as Extract<ResolvedItem, { kind: 'add-image' }>
+      return [rectOfObj(start, r.record), rectOfObj(start, r.caption!)]
+    })
+    assertPairwiseDisjoint(resolvedBoxes, `${layout} resolved boxes`)
     // Reversed acceptance order (p3, then p2, then p1) produces a clean, collision-free board with all 5 tiles.
     let cur = start
     const gen = makeIdGen('rev')
@@ -230,4 +228,21 @@ it('resolves 35 concurrent proposals across freeform and layout frames quickly w
   expect(masObjs).toHaveLength(1 + 11)
   assertPairwiseDisjoint(colObjs.map(o => rectOfObj(settledState, o)), 'stress column')
   assertPairwiseDisjoint(masObjs.map(o => rectOfObj(settledState, o)), 'stress masonry')
+})
+
+it('reflows earlier pending records in an empty 720-wide Rows frame so two sibling images do not overlap', () => {
+  const emptyRows: BoardState = {
+    title: 'Rows', wires: [],
+    frames: [makeFrame('r', { left: 0, top: 0, width: 720, height: 400, layout: 'rows' })],
+    objects: [],
+  }
+  const p1 = by('r1', 1, [picture(1, { place: { in: 'r' } })])
+  const p2 = by('r2', 2, [picture(1, { place: { in: 'r' } })])
+  const batch = resolvePendingBatch(emptyRows, [p1, p2], sizer)
+  const r1 = (batch.proposals.find(p => p.proposal.id === 'r1')!.resolved.get(1) as Extract<ResolvedItem, { kind: 'add-image' }>).record
+  const r2 = (batch.proposals.find(p => p.proposal.id === 'r2')!.resolved.get(1) as Extract<ResolvedItem, { kind: 'add-image' }>).record
+  const b1 = rectOfObj(emptyRows, r1)
+  const b2 = rectOfObj(emptyRows, r2)
+  expect(b1.right).toBeLessThan(b2.left)
+  assertPairwiseDisjoint([b1, b2], 'empty rows 2 images')
 })

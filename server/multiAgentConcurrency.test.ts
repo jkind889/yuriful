@@ -271,6 +271,31 @@ describe('1. Parallel multi-agent frame appending, preview reservation & direct-
     expect(afterAll.state === 'ok' && afterPlain.state === 'ok' && afterAll.rev).toBe(afterPlain.state === 'ok' ? afterPlain.rev : '')
     const pending = (await getProposals(s, agentBoard.file)).json!.proposals as Proposal[]
     expect(pending.map(p => p.id)).toEqual([merged.id])
+
+    // 4. Direct edit also validates preview reservation: a request-linked sibling landing between preview and submit invalidates the pass.
+    const gated = await open({ previewGate: true, previewRenderer: previewRendererWithChecks() })
+    expect((await gated.tool('preview_board', { outline: '## Focus\n\nInitial' }, 'Luna')).isError).toBe(false)
+    const gCreate = await gated.tool('create_board', { title: 'Gated Direct', request: 'Make board', outline: '## Focus\n\nInitial' }, 'Luna')
+    expect(gCreate.isError, gCreate.text).toBe(false)
+    const gList = (await apiRequest(gated.s, 'GET', '/api/boards')).json!.boards as Array<{ id: string; file: string; title: string }>
+    const gBoard = gList.find(b => b.title === 'Gated Direct')!
+    expect((await apiRequest(gated.s, 'POST', `/api/boards/${encodeURIComponent(gBoard.file)}/direct-edits`, { id: gBoard.id, enabled: true })).status).toBe(200)
+    const gLoaded = await gated.s.vault.load(gBoard.file)
+    const gDoc = gLoaded.state === 'ok' ? readBoardFile(gLoaded.text) : null
+    const gFrameId = gDoc?.ok ? gDoc.board.frames[0]!.id : ''
+    const gReq = await gated.ownerRequest({ action: 'create', target: { ids: [gFrameId] }, x: 0, y: 0, words: 'Side branch' }, gBoard.file, gBoard.id)
+    const gReqId = (gReq.json!.card as { id: string }).id
+
+    expect((await gated.tool('preview_proposal', { board: gBoard.file }, 'Nova')).isError).toBe(false)
+    expect((await gated.tool('preview_proposal', { board: gBoard.file, changes: [text('Direct placement', { place: { in: 'Focus' } })] }, 'Nova')).isError).toBe(false)
+    // Sibling lands a request-linked pending placement (board rev stays unchanged).
+    expect((await gated.tool('preview_proposal', { board: gBoard.file }, 'June')).isError).toBe(false)
+    expect((await gated.tool('preview_proposal', { board: gBoard.file, request: gReqId, changes: [text('Pending alt', { place: { in: 'Focus' } })] }, 'June')).isError).toBe(false)
+    expect((await gated.tool('propose_changes', { board: gBoard.file, request: gReqId, reason: 'Alt', changes: [text('Pending alt', { place: { in: 'Focus' } })] }, 'June')).isError).toBe(false)
+    // Nova's direct edit must be refused with waiting-changed rather than saving on stale placement.
+    const staleDirect = await gated.tool('propose_changes', { board: gBoard.file, reason: 'Direct placement', changes: [text('Direct placement', { place: { in: 'Focus' } })] }, 'Nova')
+    expect(staleDirect.isError).toBe(true)
+    expect(staleDirect.text).toMatch(/arrived or was decided after your preview|preview them again/i)
   })
 })
 
@@ -446,7 +471,23 @@ describe('2. Consolidation races, concurrent decisions & crash recovery', () => 
     const blockedByLanded = await postDraft(s, board, { reason: 'Try supersede landed', supersedes: [a.id], changes: [text('x')] } as never, { agent: 'Lead' })
     expect(blockedByLanded.status).toBe(400)
     expect(blockedByLanded.json?.detail).toContain('already has accepted')
+
+    // 4b. Malformed `.landed.json` receipt fails closed with busy AND is NEVER deleted by settle.
+    const localLanded = path.join(acceptingDir, `${a.id}.landed.json`)
+    fs.writeFileSync(localLanded, '{broken landed json')
     fs.rmSync(landedNote)
+    const blockedByBadLanded = await postDraft(s, board, { reason: 'Try supersede malformed landed', supersedes: [a.id], changes: [text('x')] } as never, { agent: 'Lead' })
+    expect(blockedByBadLanded.status).toBe(503)
+    expect(blockedByBadLanded.json).toMatchObject({ ok: false, error: 'busy' })
+    expect(fs.existsSync(localLanded)).toBe(true)
+    fs.rmSync(localLanded)
+
+    // 4c. Unreadable `.landed.json` receipt (e.g. a directory / held read failure at that path) fails closed with busy.
+    fs.mkdirSync(landedNote)
+    const blockedByUnreadLanded = await postDraft(s, board, { reason: 'Try supersede unreadable landed', supersedes: [a.id], changes: [text('x')] } as never, { agent: 'Lead' })
+    expect(blockedByUnreadLanded.status).toBe(503)
+    expect(blockedByUnreadLanded.json).toMatchObject({ ok: false, error: 'busy' })
+    fs.rmdirSync(landedNote)
 
     // 5. Held file (`text: null`) in Collection fails closed with busy in supersededRefusal & replaceRefusal.
     const colWithHeld = { ...readCollection(s.dir, s.boardId), unread: [{ id: 'locked-by-av', text: null }] }

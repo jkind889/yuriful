@@ -97,6 +97,38 @@ export function resolvePendingBatch(board: BoardState, proposals: readonly Propo
       notes.failed?.(e)
     }
   }
+  if (shadow.ids.size > 0) {
+    const finalById = new Map<string, ObjectRecord>()
+    for (const o of shadow.objects) if (shadow.ids.has(o.id)) finalById.set(o.id, o)
+    for (const entry of out) {
+      for (const [n, r] of entry.resolved) {
+        if (r.kind === 'add-text') {
+          const next = finalById.get(r.record.id)
+          if (next && next.type === 'text' && next !== r.record) entry.resolved.set(n, { ...r, record: next })
+        } else if (r.kind === 'add-image') {
+          const next = finalById.get(r.record.id)
+          const nextCap = r.caption ? finalById.get(r.caption.id) : undefined
+          if ((next && next.type === 'image' && next !== r.record) || (nextCap && nextCap.type === 'text' && nextCap !== r.caption)) {
+            entry.resolved.set(n, {
+              ...r,
+              ...(next && next.type === 'image' && { record: next }),
+              ...(nextCap && nextCap.type === 'text' && { caption: nextCap }),
+            })
+          }
+        } else if (r.kind === 'add-video') {
+          const next = finalById.get(r.record.id)
+          const nextCap = r.caption ? finalById.get(r.caption.id) : undefined
+          if ((next && next.type === 'video' && next !== r.record) || (nextCap && nextCap.type === 'text' && nextCap !== r.caption)) {
+            entry.resolved.set(n, {
+              ...r,
+              ...(next && next.type === 'video' && { record: next }),
+              ...(nextCap && nextCap.type === 'text' && { caption: nextCap }),
+            })
+          }
+        }
+      }
+    }
+  }
   return { proposals: out, shadow, waiting }
 }
 
@@ -129,7 +161,8 @@ function shadowWith(shadow: Shadow, arranged: ReadonlySet<string>, result: Resol
     if (isTile(rec, arranged)) cards.add(rec.id)
     else loose.push(boxes.boxOf(rec))
   }
-  const objects = [...shadow.objects]
+  const updated = new Map(after.order.map((o) => [o.id, o]))
+  const objects = shadow.objects.map((o) => (shadow.ids.has(o.id) ? updated.get(o.id) ?? o : o))
   if (cards.size > 0) {
     const frameOf = new Map<string, string | undefined>(objects.map((o) => [o.id, o.frameId]))
     after.order.forEach((rec, i) => {

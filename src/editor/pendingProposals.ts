@@ -92,12 +92,14 @@ export interface PendingHost {
   /** Only the drawing changed (an image the layer draws has arrived): draw the layer again. */
   redraw(): void
   /** Yuriful will never record an Accept this tab has put on its board: another proposal replaced this one, or it was decided elsewhere. */
-  acceptRefused?(id: string, why: 'superseded' | 'decided'): void
+  acceptRefused?(id: string, why: 'superseded' | 'decided', acceptId?: number): void
 }
 
 /** A decision the tab made and Yuriful has not taken yet (T35). */
 interface Kept {
   entry: ProposalOutcomeEntry
+  /** Identifies the local Accept batch this entry belongs to, so a delayed refusal never undoes another row's Accept. */
+  acceptId?: number
   /** Sent and not answered yet. */
   sending: boolean
   /** Yuriful refused it for good: no longer sent, and dropped at the next answer of a list. */
@@ -639,11 +641,11 @@ export class PendingProposals {
   }
 
   /** T33, T34, T35: the tab decided `entries` of `id`: they leave at once, are kept until Yuriful takes them, and are sent. */
-  decided(id: string, entries: readonly ProposalOutcomeEntry[]) {
+  decided(id: string, entries: readonly ProposalOutcomeEntry[], acceptId?: number) {
     if (entries.length === 0) return
     let kept = this.kept.get(id)
     if (!kept) this.kept.set(id, (kept = new Map()))
-    for (const entry of entries) kept.set(entry.n, { entry: { ...entry }, sending: false, dropped: false })
+    for (const entry of entries) kept.set(entry.n, { entry: { ...entry }, ...(acceptId !== undefined && { acceptId }), sending: false, dropped: false })
     this.version++
     this.reworkShown(id, entries.map((e) => e.n))
     this.refresh()
@@ -694,10 +696,19 @@ export class PendingProposals {
           // T35: Yuriful will not take these (decided elsewhere, or the proposal is gone): what it lists shows.
           for (const k of batch) k.dropped = true
           void this.ask()
-          const accepted = batch.map((k) => k.entry).filter((e) => e.state === 'accepted')
+          const accepted = batch.filter((k) => k.entry.state === 'accepted')
           if (accepted.length === 0) return
-          if (a.error === 'superseded') this.host.acceptRefused?.(id, 'superseded')
-          else if (a.error === 'invalid-outcomes') void this.checkRefused(file, id, accepted)
+          const groups = new Map<number | undefined, ProposalOutcomeEntry[]>()
+          for (const k of accepted) {
+            const list = groups.get(k.acceptId) ?? []
+            list.push(k.entry)
+            groups.set(k.acceptId, list)
+          }
+          if (a.error === 'superseded') {
+            for (const acceptId of groups.keys()) this.host.acceptRefused?.(id, 'superseded', acceptId)
+          } else if (a.error === 'invalid-outcomes') {
+            void this.checkRefused(file, id, groups)
+          }
         }
       },
       () => {
@@ -708,14 +719,17 @@ export class PendingProposals {
   }
 
   /** Whether an Accept refused as decided is this tab's own, taken before with its answer lost, or somebody else's decision. */
-  private async checkRefused(file: string, id: string, accepted: readonly ProposalOutcomeEntry[]) {
+  private async checkRefused(file: string, id: string, groups: ReadonlyMap<number | undefined, readonly ProposalOutcomeEntry[]>) {
     const now = await this.host.api.find?.(file, id).catch(() => undefined)
     if (this.disposed || !now) return
-    const own = accepted.every((e) => {
-      const outcome = now.items.find((i) => i.n === e.n)?.outcome
-      return outcome?.state === 'accepted' && outcome.made === e.made
-    })
-    if (!own) this.host.acceptRefused?.(id, 'decided')
+    const why: 'superseded' | 'decided' = now.supersededBy !== undefined ? 'superseded' : 'decided'
+    for (const [acceptId, accepted] of groups) {
+      const own = why === 'decided' && accepted.every((e) => {
+        const outcome = now.items.find((i) => i.n === e.n)?.outcome
+        return outcome?.state === 'accepted' && outcome.made === e.made
+      })
+      if (!own) this.host.acceptRefused?.(id, why, acceptId)
+    }
   }
 
   /**
@@ -745,8 +759,18 @@ export class PendingProposals {
       const p = this.served.find((x) => x.id === id)
       for (const [n, k] of kept) {
         if (k.sending) continue
+        if (k.dropped) {
+          kept.delete(n)
+          continue
+        }
         const item = p?.items.find((i) => i.n === n)
-        if (k.dropped || !p || !item || item.outcome) kept.delete(n)
+        // A local Accept whose proposal left the active list (for instance after supersession while its answer was lost)
+        // must stay until `resend()` hears the server's definitive answer and rolls back if refused.
+        if (k.entry.state === 'accepted') {
+          if (item?.outcome?.state === 'accepted' && item.outcome.made === k.entry.made) kept.delete(n)
+        } else if (!p || !item || item.outcome) {
+          kept.delete(n)
+        }
       }
       if (kept.size === 0) this.kept.delete(id)
     }

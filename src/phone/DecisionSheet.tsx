@@ -287,17 +287,19 @@ export function DecisionSheet({ decisions, current, onShow, onAnswer, onClose }:
         <div ref={scrollRef} className="decide-scroll">
           <div className="decide-meta">
             <p className="decide-byline">
-              {shown.agent}
-              {shown.kind === 'proposal' && shown.replaces && ` · ${combinedWords(shown.replaces.length)}`}
+              <span className="decide-byline-main">
+                {shown.agent}
+                {shown.kind === 'proposal' && shown.replaces && ` · ${combinedWords(shown.replaces.length)}`}
+              </span>
               {showNav && liveIndex !== -1 && (
-                <>
+                <span className="decide-count-wrap">
                   <span className="decide-sep" aria-hidden="true">
                     {' · '}
                   </span>
                   <span className="decide-count">
                     {liveIndex + 1} of {total}
                   </span>
-                </>
+                </span>
               )}
             </p>
             {showNav && (
@@ -375,6 +377,44 @@ export function DecisionSheet({ decisions, current, onShow, onAnswer, onClose }:
                 <li key={`${i}:${warning}`}>{warning}</li>
               ))}
             </ul>
+          )}
+
+          {shown.kind === 'proposal' && (shown.model || shown.checks || shown.contributors?.length) && (
+            <details key={`details:${shown.id}`} className="decide-details">
+              <summary>Details</summary>
+              <dl>
+                {shown.contributors && shown.contributors.length > 0 && (
+                  <>
+                    <dt>Made from</dt>
+                    {shown.contributors.map((from) => (
+                      <dd key={from.id}>
+                        {from.agent}
+                        {from.model && ` · ${from.model}`}
+                        <span className="decide-session" title={from.run}>{from.run.slice(0, 8)}</span>
+                      </dd>
+                    ))}
+                  </>
+                )}
+                {shown.model && (
+                  <>
+                    <dt>Model</dt>
+                    <dd>{shown.model}</dd>
+                  </>
+                )}
+                {shown.checks && (
+                  <>
+                    <dt>Preview checks</dt>
+                    <dd>Passed</dd>
+                  </>
+                )}
+                {shown.run && (
+                  <>
+                    <dt>Session</dt>
+                    <dd title={shown.run}>{shown.run.slice(0, 8)}</dd>
+                  </>
+                )}
+              </dl>
+            </details>
           )}
 
           {inlineChoices && choiceButtons}
