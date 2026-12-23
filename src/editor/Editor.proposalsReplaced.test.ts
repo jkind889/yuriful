@@ -246,3 +246,53 @@ it('removes an unbacked video from a refused Accept after a later edit so the bo
     expect(env.getDoc().objects.some((o) => o.type === 'video' && o.assetId === 'vid-fresh-1')).toBe(false)
   }
 })
+
+it('does not undo into a duplicated video when the duplicate was deleted before supersession arrives', async () => {
+  const doc = makeMoodboardDoc()
+  const p: ListedProposal = {
+    ...buildProposal(doc, [{ kind: 'add-text', words: 'seed' }], { id: 'p-vid-dup' }),
+    items: [{
+      kind: 'add-video', n: 1, asset: 'vid-fresh-2', posterAsset: 'img-poster-2',
+      sourceWidth: 320, sourceHeight: 180, durationSec: 2.5, posterTimeSec: 0,
+    }],
+  }
+  const env = await setupProposalEditor(host, { doc, proposals: [p] })
+  editor = env.editor
+  const posterAsset = { id: 'img-poster-2', name: 'poster2.webp', type: 'image/webp', bytes: new Uint8Array([1, 2, 3]).buffer }
+  const videoAsset = { id: 'vid-fresh-2', name: 'clip2.webm', type: 'video/webm', bytes: new ArrayBuffer(0), url: '/api/assets/clip2.webm' }
+  env.fakeProposals.images.set('img-poster-2', { file: 'poster2.webp', asset: posterAsset })
+  env.fakeProposals.api.video = async () => videoAsset
+  env.fakeProposals.listHandler = async () => ({
+    ok: true,
+    proposals: env.fakeProposals.proposals,
+    images: [['img-poster-2', 'poster2.webp']],
+    videos: [['vid-fresh-2', 'clip2.webm']],
+  })
+  await env.assets.load(posterAsset)
+  await env.assets.loadVideo(videoAsset)
+  env.editor.proposalsChanged('Studio sleeves.board.jsonl')
+  await tick()
+
+  const answer = env.fakeProposals.enqueueDecideDeferred()
+  expect((await env.editor.acceptProposal('p-vid-dup')).applied).toEqual([1])
+  const origId = env.getDoc().objects.find((o) => o.type === 'video' && o.assetId === 'vid-fresh-2')!.id
+  env.select(origId)
+  env.editor.duplicateSelection()
+  const dupId = env.getDoc().objects.find((o) => o.type === 'video' && o.id !== origId)!.id
+  env.select(dupId)
+  env.editor.deleteSelection()
+  // Board now matches step.after visually, while history holds the duplicate step just behind it.
+  env.fakeProposals.proposals = []
+  answer.resolve(superseded)
+  for (let i = 0; i < 4; i++) await tick()
+
+  expect(env.getDoc().objects.some((o) => o.type === 'video' && o.assetId === 'vid-fresh-2')).toBe(false)
+  while (env.inner.history.canUndo) {
+    env.editor.undo()
+    expect(env.getDoc().objects.some((o) => o.type === 'video' && o.assetId === 'vid-fresh-2')).toBe(false)
+  }
+  while (env.inner.history.canRedo) {
+    env.editor.redo()
+    expect(env.getDoc().objects.some((o) => o.type === 'video' && o.assetId === 'vid-fresh-2')).toBe(false)
+  }
+})

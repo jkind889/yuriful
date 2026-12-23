@@ -7025,34 +7025,41 @@ export class Editor {
       const key = acceptId ?? [...this.acceptSteps.entries()].find(([, s]) => s.proposalId === id)?.[0]
       const step = key !== undefined ? this.acceptSteps.get(key) : undefined
       if (key !== undefined) this.acceptSteps.delete(key)
-      if (!step || sceneEqual(this.history.current, step.before)) continue
+      if (!step) continue
+      const stillUnbacked = new Set(step.unbackedVideoAssets.filter((aid) => !(this.assets.bytes(aid)?.bytes.byteLength)))
+      const scrubHistory = () => {
+        if (stillUnbacked.size === 0) return false
+        let scrubbed = false
+        this.history.map((s) => {
+          const next = scrubUnbackedVideos(s, stillUnbacked)
+          if (next !== s) scrubbed = true
+          return next
+        })
+        return scrubbed
+      }
+      if (this.history.current === step.before) {
+        scrubHistory()
+        continue
+      }
       const lead = why === 'superseded' ? 'This proposal was combined into another one' : 'This proposal was decided on another device'
-      if (!sceneEqual(this.history.current, step.after)) {
-        const stillUnbacked = new Set(step.unbackedVideoAssets.filter((aid) => !(this.assets.bytes(aid)?.bytes.byteLength)))
-        if (stillUnbacked.size > 0) {
-          const beforeScrub = this.history.current
-          let scrubbedAny = false
-          this.history.map((s) => {
-            const next = scrubUnbackedVideos(s, stillUnbacked)
-            if (next !== s) scrubbedAny = true
-            return next
-          })
-          if (scrubbedAny) {
-            if (!sceneEqual(beforeScrub, this.history.current)) {
-              const cur = this.history.current
-              this.applyRecords({ frames: cur.frames, objects: cur.objects, ...(cur.wires && cur.wires.length > 0 && { wires: cur.wires }) })
-              this.autosaver.markDirty()
-              this.syncState()
-            }
-            this.notify('info', `${lead}. Its video was removed so your other edits can save.`)
-            continue
+      if (this.history.current !== step.after) {
+        const beforeScrub = this.history.current
+        if (scrubHistory()) {
+          if (!sceneEqual(beforeScrub, this.history.current)) {
+            const cur = this.history.current
+            this.applyRecords({ frames: cur.frames, objects: cur.objects, ...(cur.wires && cur.wires.length > 0 && { wires: cur.wires }) })
+            this.autosaver.markDirty()
+            this.syncState()
           }
+          this.notify('info', `${lead}. Its video was removed so your other edits can save.`)
+          continue
         }
         this.notify('info', `${lead}. What you accepted is still on the board.`)
         continue
       }
       this.undo()
       this.history.forgetRedo()
+      scrubHistory()
       this.syncState()
       this.notify('info', `${lead}, so your Accept was undone.`)
     }
