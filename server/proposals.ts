@@ -20,7 +20,7 @@ import { referencedFontIds } from '../src/model/fontLibrary.ts'
 import { newId } from '../src/model/id.ts'
 import { noteDocToBlocks, readNoteMarkdown } from '../src/model/notes/index.ts'
 import { withBlocks } from '../src/model/textDoc.ts'
-import { MAX_SUPERSEDES, isSupersedes, isWaiting, modelName, parseProposal, readDraft, supersessions, withLineage } from '../src/model/proposals/index.ts'
+import { MAX_SUPERSEDES, activeOf, isSupersedes, isWaiting, modelName, parseProposal, readDraft, supersessions, withLineage } from '../src/model/proposals/index.ts'
 import type { DraftContext, DraftImage, DraftVideo, ListedProposal, Proposal, ProposalItem } from '../src/model/proposals/index.ts'
 import type { BoardDoc } from '../src/model/types.ts'
 import { findImageFile, findImageFiles } from '../src/model/vaultNames.ts'
@@ -238,17 +238,19 @@ export interface Collection {
 export function readCollection(folder: string, boardId: string): Collection {
   const dir = proposalsDir(folder, boardId)
   if (dir === null) return { proposals: [], unread: [] }
-  const landed = landedNotes(folder) // before the files: a note goes only once its file is right
   let names: string[]
   try {
     names = listNames(dir)
   } catch {
     return { proposals: [], unread: [] }
   }
+  const files = names.filter((name) => !name.startsWith('.') && name.endsWith('.json'))
+  if (files.length === 0) return { proposals: [], unread: [] }
+  // before reading the files: a note goes only once its file is right
+  const landed = new Map(landedNotes(folder).filter((n) => n.board === boardId).map((n) => [n.proposal, n]))
   const proposals: Proposal[] = []
   const unread: Collection['unread'] = []
-  for (const name of names) {
-    if (name.startsWith('.') || !name.endsWith('.json')) continue
+  for (const name of files) {
     const id = name.slice(0, -'.json'.length)
     try {
       const bytes = readOrNull(path.join(dir, name))
@@ -271,25 +273,31 @@ const HELD_OTHER: Refusal = { ok: false, error: 'busy', detail: 'A proposal on t
  * Why the proposal `id` can no longer be decided or replaced for another having replaced it, or null. A file that
  * cannot be read and names it may be the one that did, so it counts too.
  */
-export function supersededRefusal({ proposals, unread }: Collection, id: string): Refusal | null {
-  const by = supersessions(proposals).get(id)
+export function supersededRefusal({ proposals, unread }: Collection, id: string, replaced: ReadonlyMap<string, string> = supersessions(proposals)): Refusal | null {
+  const by = replaced.get(id)
   if (by !== undefined) return { ok: false, error: 'superseded', detail: `Proposal ${id} was combined into proposal ${by}.` }
-  const others = unread.filter((f) => f.id !== id)
-  if (others.some((f) => f.text === null)) return HELD_OTHER
-  const names = others.find((f) => f.text!.includes(`"${id}"`))
-  return names ? { ok: false, error: 'unreadable', detail: `Proposal ${names.id} names this one and cannot be read.` } : null
+  for (const f of unread) {
+    if (f.id !== id && f.text === null) return HELD_OTHER
+  }
+  for (const f of unread) {
+    if (f.id !== id && f.text!.includes(`"${id}"`)) return { ok: false, error: 'unreadable', detail: `Proposal ${f.id} names this one and cannot be read.` }
+  }
+  return null
 }
 
 /** Why one of `ids` cannot be replaced, or null. `open`: the proposals whose Accept is not settled yet. */
 export function replaceRefusal(collection: Collection, ids: readonly string[], open: ReadonlySet<string> = new Set()): Refusal | null {
+  const byId = new Map(collection.proposals.map((p) => [p.id, p]))
+  const unreadById = collection.unread.length ? new Map(collection.unread.map((f) => [f.id, f])) : undefined
+  const replaced = supersessions(collection.proposals)
   for (const id of ids) {
-    const found = collection.proposals.find((p) => p.id === id)
+    const found = byId.get(id)
     if (!found) {
-      const file = collection.unread.find((f) => f.id === id)
+      const file = unreadById?.get(id)
       if (file?.text === null) return HELD_OTHER
       return file ? { ok: false, error: 'unreadable', detail: `Proposal ${id} cannot be read.` } : { ok: false, error: 'not-found', detail: `This board has no proposal ${id}.` }
     }
-    const refused = supersededRefusal(collection, id)
+    const refused = supersededRefusal(collection, id, replaced)
     if (refused) return refused
     if (open.has(id)) return HELD_OTHER
     if (found.items.some((item) => item.outcome)) return { ok: false, error: 'bad-request', detail: `Proposal ${id} already has accepted or rejected changes. Only one that is wholly undecided can be replaced.` }
@@ -403,8 +411,8 @@ function landedNotes(folder: string): AcceptNote[] {
 }
 
 /** `proposal` with what `landed` says of it: the rows as its file will have them. */
-function asAccepted(proposal: Proposal, landed: readonly AcceptNote[]): Proposal {
-  const note = landed.find((n) => n.board === proposal.board && n.proposal === proposal.id)
+function asAccepted(proposal: Proposal, landed: readonly AcceptNote[] | ReadonlyMap<string, AcceptNote>): Proposal {
+  const note = landed instanceof Map ? landed.get(proposal.id) : (landed as readonly AcceptNote[]).find((n) => n.board === proposal.board && n.proposal === proposal.id)
   const decided = note && decideOutcomes(proposal, note.outcomes, note.at)
   return decided?.ok ? decided.proposal : proposal // refused: its file has them already
 }
@@ -492,7 +500,7 @@ export class ProposalStore {
 
   /** A30: how many proposals of a board wait. */
   pendingCount(boardId: string): number {
-    return this.list(boardId, 'pending').length
+    return activeOf(readProposals(this.opts.folder, boardId)).length
   }
 
   preview(boardId: string, id: string, view: 'overview' | 'close'): Buffer | null {

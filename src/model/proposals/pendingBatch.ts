@@ -131,14 +131,23 @@ function shadowWith(shadow: Shadow, arranged: ReadonlySet<string>, result: Resol
   }
   const objects = [...shadow.objects]
   if (cards.size > 0) {
+    const frameOf = new Map<string, string | undefined>(objects.map((o) => [o.id, o.frameId]))
     after.order.forEach((rec, i) => {
       if (!cards.has(rec.id)) return
       ids.add(rec.id)
       // Next after the nearest card before it in its frame that is on this board too, else before all of the frame's.
-      let at = -1
-      for (let j = i - 1; j >= 0 && at < 0; j--) at = objects.findIndex((o) => o.id === after.order[j]!.id && o.frameId === rec.frameId)
+      let prevId: string | undefined
+      for (let j = i - 1; j >= 0; j--) {
+        const prev = after.order[j]!
+        if (prev.frameId === rec.frameId && frameOf.get(prev.id) === rec.frameId) {
+          prevId = prev.id
+          break
+        }
+      }
+      let at = prevId === undefined ? -1 : objects.findIndex((o) => o.id === prevId)
       if (at < 0) at = objects.findIndex((o) => o.frameId === rec.frameId) - 1
       objects.splice(at < -1 ? objects.length : at + 1, 0, rec)
+      frameOf.set(rec.id, rec.frameId)
     })
   }
   const chain = new Map(shadow.chain)

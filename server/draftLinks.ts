@@ -48,6 +48,8 @@ export function captureOf(p: Proposal, n: number): ProposalCapture | undefined {
 export function expandReuse(changes: readonly unknown[], supersedes: readonly string[] | undefined, proposals: readonly Proposal[]): ({ ok: true } & Expansion) | { ok: false; refusals: string[] } {
   const out: Expansion = { changes: [], images: {}, videos: {}, captures: [], literalRows: new Set(), rows: [] }
   const refusals: string[] = []
+  const supersedeSet = supersedes ? new Set(supersedes) : undefined
+  const byId = supersedeSet ? new Map(proposals.map((p) => [p.id, p])) : undefined
   /** The name each row taken over has in this draft, by proposal and number. */
   const names = new Map<string, string | undefined>()
   changes.forEach((change, i) => {
@@ -59,8 +61,8 @@ export function expandReuse(changes: readonly unknown[], supersedes: readonly st
     }
     const extra = Object.keys(change).find((k) => !FIELDS.includes(k))
     if (extra !== undefined) return refuse(`${quoted(extra)} is not a field of reuse.`)
-    if (!supersedes?.includes(change.proposal)) return refuse('reuse takes a row of a proposal named in “supersedes”.')
-    const from = proposals.find((p) => p.id === change.proposal)
+    if (!supersedeSet?.has(change.proposal)) return refuse('reuse takes a row of a proposal named in “supersedes”.')
+    const from = byId!.get(change.proposal)
     const item = from?.items.find((r) => r.n === change.n)
     if (!from || !item) return refuse(`proposal ${change.proposal} has no change ${JSON.stringify(change.n)}.`)
     if (item.outcome || !isAddition(item)) return refuse(`change ${item.n} of proposal ${from.id} is not a waiting frame, text, picture or video.`)
@@ -140,7 +142,8 @@ export function linkDraft(
   const refused = supersedes && replaceRefusal(all, supersedes, open)
   if (refused) return { ok: false, refused }
 
-  const replaced = all.proposals.filter((p) => supersedes?.includes(p.id))
+  const supersedeSet = supersedes ? new Set(supersedes) : undefined
+  const replaced = supersedeSet ? all.proposals.filter((p) => supersedeSet.has(p.id)) : []
   const theirs = new Set(replaced.map((p) => p.request))
   const named = [...theirs].filter((r) => r !== undefined)
   if (named.length > 1) return bad('The proposals to replace are for different requests. Combine the ones for each request on their own.')
@@ -158,7 +161,7 @@ export function linkDraft(
   const { images, videos, captures, literalRows, rows } = expanded
   return {
     ok: true,
-    linked: { changes: expanded.changes, images, videos, captures, literalRows, rows, ...(request !== undefined && { request }), others: activeOf(all.proposals).filter((p) => !supersedes?.includes(p.id)) },
+    linked: { changes: expanded.changes, images, videos, captures, literalRows, rows, ...(request !== undefined && { request }), others: activeOf(all.proposals).filter((p) => !supersedeSet?.has(p.id)) },
   }
 }
 

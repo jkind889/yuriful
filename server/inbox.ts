@@ -19,12 +19,12 @@ import { imageInfo } from './imageInfo.ts'
 import type { PreviewImageResult } from '../src/render/protocol.ts'
 import { decodedStills, stillAssets, videoData, type VideoData } from './previewVideos.ts'
 import { NO_BROWSER, type PreviewRenderer } from './previewBrowser.ts'
-import { isWaiting, modelName } from '../src/model/proposals/index.ts'
+import { activeOf, modelName } from '../src/model/proposals/index.ts'
 import { readCompanion } from './imageCompanion.ts'
 import { leasesOf } from './imageLeases.ts'
 import { captureOf, linkDraft, renderLinks } from './draftLinks.ts'
 import { passArtifacts, reservationOf } from './previewGate.ts'
-import { draftProposal, PROPOSAL_ID, proposalRenderBase, readCollection, readListed, tiesRefusal } from './proposals.ts'
+import { draftProposal, PROPOSAL_ID, proposalRenderBase, readCollection, readProposals, tiesRefusal } from './proposals.ts'
 import { chooseBoard, readableBoards } from './readingFolder.ts'
 import { isBoardFileName, type Vault } from './vault.ts'
 import { checkedVideo, VideoRefusal } from './videoCapture.ts'
@@ -354,9 +354,14 @@ async function newsOf(vault: Vault, items: readonly InboxItem[]): Promise<Record
   if (!items.length) return out
   const leases = leasesOf(vault)
   const names = listNames(path.join(vault.folder, 'assets'))
+  const assetIds = items.flatMap(({ image, video }) => {
+    const asset = image?.asset ?? video?.asset
+    return asset ? [asset] : []
+  })
+  const files = assetIds.length ? findImageFiles(assetIds, names) : new Map<string, string | null>()
   for (const { id, image, video } of items) {
     const asset = image?.asset ?? video?.asset
-    const name = asset && findImageFile(asset, names)
+    const name = asset ? files.get(asset) : undefined
     const info = name ? readCompanion(vault.folder, name) : undefined
     const lease = asset ? leases.get(asset) : undefined
     out[id] = {
@@ -365,8 +370,7 @@ async function newsOf(vault: Vault, items: readonly InboxItem[]): Promise<Record
     }
   }
   for (const board of await readableBoards(vault.folder)) {
-    for (const p of readListed(vault.folder, board.id)) {
-      if (!isWaiting(p)) continue
+    for (const p of activeOf(readProposals(vault.folder, board.id))) {
       for (const row of p.items) {
         const capture = row.outcome ? undefined : captureOf(p, row.n)
         if (capture) out[capture.id]?.proposals.push({ board: board.file, id: p.id, agent: p.author.name })

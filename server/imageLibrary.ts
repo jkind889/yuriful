@@ -73,6 +73,17 @@ async function withStash(vault: Vault, all: Map<string, Reference>, scope: Image
     return { items: [] }
   })
   const names = items.length ? listNames(path.join(vault.folder, 'assets')) : []
+  const wantedIds = new Set<string>()
+  for (const { image, video } of items) {
+    const asset = image?.asset ?? video?.asset
+    if (!asset || all.has(asset)) continue
+    wantedIds.add(asset)
+    if (video?.posterAsset) {
+      wantedIds.add(video.posterAsset)
+      for (const kf of video.keyframeAssets ?? []) wantedIds.add(kf)
+    }
+  }
+  const files = wantedIds.size ? findImageFiles(wantedIds, names) : new Map<string, string | null>()
   const isFile = (name: string) => fs.lstatSync(path.join(vault.folder, 'assets', name), { throwIfNoEntry: false })?.isFile()
   for (const { id, image, video } of items) {
     const asset = image?.asset ?? video?.asset
@@ -82,7 +93,6 @@ async function withStash(vault: Vault, all: Map<string, Reference>, scope: Image
       known.capture = id
       continue
     }
-    const files = findImageFiles([asset, ...(video?.posterAsset ? [video.posterAsset, ...video.keyframeAssets ?? []] : [])], names)
     const name = files.get(asset)
     if (!name || !imageTypeOfFileName(name).startsWith(video ? 'video/' : 'image/')) continue
     const stills = !video?.posterAsset ? [] : [video.posterAsset, ...video.keyframeAssets ?? []].flatMap((still, i) => {
