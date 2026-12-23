@@ -472,14 +472,20 @@ describe('2. Consolidation races, concurrent decisions & crash recovery', () => 
     expect(blockedByLanded.status).toBe(400)
     expect(blockedByLanded.json?.detail).toContain('already has accepted')
 
-    // 4b. Malformed `.landed.json` receipt fails closed with busy AND is NEVER deleted by settle.
+    // 4b. Malformed `.landed.json` receipts (invalid JSON, shallow-bad outcomes `[{}]`, or out-of-range outcomes) fail closed with busy AND are NEVER deleted by settle.
     const localLanded = path.join(acceptingDir, `${a.id}.landed.json`)
-    fs.writeFileSync(localLanded, '{broken landed json')
     fs.rmSync(landedNote)
-    const blockedByBadLanded = await postDraft(s, board, { reason: 'Try supersede malformed landed', supersedes: [a.id], changes: [text('x')] } as never, { agent: 'Lead' })
-    expect(blockedByBadLanded.status).toBe(503)
-    expect(blockedByBadLanded.json).toMatchObject({ ok: false, error: 'busy' })
-    expect(fs.existsSync(localLanded)).toBe(true)
+    for (const payload of [
+      '{broken landed json',
+      JSON.stringify({ board: s.boardId, proposal: a.id, rev: s.boardRev, after: {}, at: 456, outcomes: [{}] }),
+      JSON.stringify({ board: s.boardId, proposal: a.id, rev: s.boardRev, after: {}, at: 456, outcomes: [{ n: 99, state: 'accepted' }] }),
+    ]) {
+      fs.writeFileSync(localLanded, payload)
+      const blockedByBadLanded = await postDraft(s, board, { reason: 'Try supersede malformed landed', supersedes: [a.id], changes: [text('x')] } as never, { agent: 'Lead' })
+      expect(blockedByBadLanded.status).toBe(503)
+      expect(blockedByBadLanded.json).toMatchObject({ ok: false, error: 'busy' })
+      expect(fs.existsSync(localLanded)).toBe(true)
+    }
     fs.rmSync(localLanded)
 
     // 4c. Unreadable `.landed.json` receipt (e.g. a directory / held read failure at that path) fails closed with busy.

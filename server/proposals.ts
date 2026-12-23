@@ -401,6 +401,9 @@ interface AcceptNoteEntry {
   unread: boolean
 }
 
+const validAcceptOutcome = (e: unknown): e is ProposalOutcomeEntry =>
+  isObj(e) && typeof e.n === 'number' && Number.isInteger(e.n) && e.n >= 1 && e.state === 'accepted' && (e.made === undefined || typeof e.made === 'string')
+
 /** The notes of the device whose folder is `local`; null in place of one cut short, and `unread` when held or malformed after landing. */
 function acceptNotes(local: string): { entries: AcceptNoteEntry[]; dirUnread: boolean } {
   const dir = path.join(local, 'accepting')
@@ -418,7 +421,15 @@ function acceptNotes(local: string): { entries: AcceptNoteEntry[]; dirUnread: bo
     const proposalId = proposalIdFromNote(name)
     try {
       const v = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<AcceptNote> | null
-      const whole = typeof v?.board === 'string' && typeof v.proposal === 'string' && typeof v.rev === 'string' && typeof v.at === 'number' && isObj(v.after) && Array.isArray(v.outcomes)
+      const whole =
+        typeof v?.board === 'string' &&
+        typeof v.proposal === 'string' &&
+        typeof v.rev === 'string' &&
+        typeof v.at === 'number' &&
+        isObj(v.after) &&
+        Array.isArray(v.outcomes) &&
+        v.outcomes.length > 0 &&
+        v.outcomes.every(validAcceptOutcome)
       return [{ file, proposalId, landed, note: whole ? (v as AcceptNote) : null, unread: !whole && landed }]
     } catch (e) {
       if ((e as NodeJS.ErrnoException)?.code === 'ENOENT') return []
@@ -719,7 +730,20 @@ export class ProposalStore {
         continue
       }
       const at = landed && !known ? await this.markLanded(file) : file
-      const settled = landed === true && (await this.record(boardId, note.proposal, note.outcomes, note.at).then((r) => r.ok || r.error !== 'busy', () => false))
+      let settled = false
+      if (landed === true) {
+        const recorded = await this.record(boardId, note.proposal, note.outcomes, note.at).catch(() => null)
+        if (recorded?.ok || recorded?.error === 'not-found') {
+          settled = true
+        } else if (recorded?.error === 'invalid-outcomes') {
+          // Only retire a landed receipt when the proposal file already records every one of its outcomes as accepted.
+          const current = await this.read(boardId, note.proposal).catch(() => null)
+          settled = Boolean(
+            current?.ok &&
+            note.outcomes.every((e) => current.value.proposal.items.find((i) => i.n === e.n)?.outcome?.state === 'accepted'),
+          )
+        }
+      }
       if (settled) removeQuietly(at)
       else open.add(note.proposal)
     }

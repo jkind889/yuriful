@@ -221,12 +221,16 @@ it('removes an unbacked video from a refused Accept after a later edit so the bo
   expect((await env.editor.acceptProposal('p-vid')).applied).toEqual([1])
   expect(env.getDoc().objects.some((o) => o.type === 'video' && o.assetId === 'vid-fresh-1')).toBe(true)
 
-  // User makes a separate edit before the supersession refusal arrives.
+  // User duplicates the accepted video AND makes a separate edit before the supersession refusal arrives.
+  const acceptedVideoId = env.getDoc().objects.find((o) => o.type === 'video' && o.assetId === 'vid-fresh-1')!.id
+  env.select(acceptedVideoId)
+  env.editor.duplicateSelection()
+  expect(env.getDoc().objects.filter((o) => o.type === 'video' && o.assetId === 'vid-fresh-1')).toHaveLength(2)
   env.select('tx-notes')
   env.editor.deleteSelection()
   expect(env.getDoc().objects.some((o) => o.id === 'tx-notes')).toBe(false)
 
-  // Now supersession refusal arrives: later edit stays, caption text survives detached, unbacked video is removed.
+  // Now supersession refusal arrives: later edit stays, caption text survives detached, BOTH original and duplicate unbacked videos are removed, and Undo never restores them.
   env.fakeProposals.proposals = []
   answer.resolve(superseded)
   for (let i = 0; i < 4; i++) await tick()
@@ -237,4 +241,8 @@ it('removes an unbacked video from a refused Accept after a later edit so the bo
   const cap = objs.find((o) => o.type === 'text' && o.text === 'Dusk study')
   expect(cap && cap.type === 'text' && cap.captionOf).toBeUndefined()
   expect(env.editor.getState().notice?.message).toContain('video was removed')
+  while (env.inner.history.canUndo) {
+    env.editor.undo()
+    expect(env.getDoc().objects.some((o) => o.type === 'video' && o.assetId === 'vid-fresh-1')).toBe(false)
+  }
 })

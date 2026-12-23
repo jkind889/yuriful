@@ -6993,11 +6993,13 @@ export class Editor {
       pending.taken(id, outcomes)
     } else {
       const acceptId = this.nextAcceptId++
-      const baseIds = new Set(base.objects.map((o) => o.id))
-      const unbackedVideoIds = result.board.objects
-        .filter((o) => o.type === 'video' && !baseIds.has(o.id) && !(this.assets.bytes(o.assetId)?.bytes.byteLength))
-        .map((o) => o.id)
-      this.acceptSteps.set(acceptId, { proposalId: id, before: scene, after: this.history.current, unbackedVideoIds })
+      const baseAssets = referencedAssetIds(base.objects)
+      const unbackedVideoAssets = [...new Set(
+        result.board.objects.flatMap((o) =>
+          o.type === 'video' && !baseAssets.has(o.assetId) && !(this.assets.bytes(o.assetId)?.bytes.byteLength) ? [o.assetId] : [],
+        ),
+      )]
+      this.acceptSteps.set(acceptId, { proposalId: id, before: scene, after: this.history.current, unbackedVideoAssets })
       if (this.acceptSteps.size > 20) this.acceptSteps.delete(this.acceptSteps.keys().next().value!)
       pending.decided(id, outcomes, acceptId)
     }
@@ -7007,14 +7009,15 @@ export class Editor {
   /** Monotonic key per local Accept batch so a delayed refusal never undoes another row's Accept. */
   private nextAcceptId = 1
   /** The board before and after each local Accept batch, to take it back if Yuriful never records it. */
-  private readonly acceptSteps = new Map<number, { proposalId: string; before: Scene; after: Scene; unbackedVideoIds: readonly string[] }>()
+  private readonly acceptSteps = new Map<number, { proposalId: string; before: Scene; after: Scene; unbackedVideoAssets: readonly string[] }>()
   private readonly refusedAccepts: Array<{ acceptId?: number; id: string; why: 'superseded' | 'decided' }> = []
 
   /**
    * Takes back an Accept that Yuriful refused for good, once nothing is in the middle of happening. The step is
    * undone only while it is the last thing done to the board. After any later edit the board stays as it is
-   * (except removing any URL-only videos from the refused Accept whose files may have been cleaned up, so later
-   * edits stay savable), and the person is told what is on it.
+   * (except scrubbing any URL-only video assets introduced by the refused Accept — originals, duplicates, and
+   * history entries — so later edits stay savable and Undo cannot restore a deleted video), and the person is
+   * told what is on it.
    */
   private settleRefusedAccepts() {
     while (this.refusedAccepts.length > 0 && this.canDecide() && this.text.editedTarget() === null) {
@@ -7025,24 +7028,25 @@ export class Editor {
       if (!step || sceneEqual(this.history.current, step.before)) continue
       const lead = why === 'superseded' ? 'This proposal was combined into another one' : 'This proposal was decided on another device'
       if (!sceneEqual(this.history.current, step.after)) {
-        const cur = this.versionBoard()
-        const drop = new Set(step.unbackedVideoIds.filter((vid) => cur.objects.some((o) => o.id === vid && o.type === 'video' && !(this.assets.bytes(o.assetId)?.bytes.byteLength))))
-        if (drop.size > 0) {
-          const objects = cur.objects
-            .filter((o) => !drop.has(o.id))
-            .map((o) => {
-              if (o.type !== 'text' || !o.captionOf || !drop.has(o.captionOf)) return o
-              const next = { ...o }
-              delete next.captionOf
-              delete next.captionSide
-              delete next.captionPosition
-              return next
-            })
-          const wires = cur.wires ? wiresWithout(cur.wires, drop) : undefined
-          this.applyRecords({ frames: cur.frames, objects, ...(wires && wires.length > 0 && { wires }) })
-          this.commit()
-          this.notify('info', `${lead}. Its video was removed so your other edits can save.`)
-          continue
+        const stillUnbacked = new Set(step.unbackedVideoAssets.filter((aid) => !(this.assets.bytes(aid)?.bytes.byteLength)))
+        if (stillUnbacked.size > 0) {
+          const beforeScrub = this.history.current
+          let scrubbedAny = false
+          this.history.map((s) => {
+            const next = scrubUnbackedVideos(s, stillUnbacked)
+            if (next !== s) scrubbedAny = true
+            return next
+          })
+          if (scrubbedAny) {
+            if (!sceneEqual(beforeScrub, this.history.current)) {
+              const cur = this.history.current
+              this.applyRecords({ frames: cur.frames, objects: cur.objects, ...(cur.wires && cur.wires.length > 0 && { wires: cur.wires }) })
+              this.autosaver.markDirty()
+              this.syncState()
+            }
+            this.notify('info', `${lead}. Its video was removed so your other edits can save.`)
+            continue
+          }
         }
         this.notify('info', `${lead}. What you accepted is still on the board.`)
         continue
@@ -7845,4 +7849,25 @@ function noteTime(at: number): string {
 /** Corner (and side) scaling, as opposed to moving, rotating or changing a text's wrap width. */
 function isScaleAction(transform: Transform): boolean {
   return transform.action === 'scale' || transform.action === 'scaleX' || transform.action === 'scaleY'
+}
+
+/** Removes any video whose asset id is in `assets` (originals and duplicates), detaches its captions, and drops its wires. */
+function scrubUnbackedVideos(scene: Scene, assets: ReadonlySet<string>): Scene {
+  const drop = new Set<string>()
+  for (const o of scene.objects) {
+    if (o.type === 'video' && assets.has(o.assetId)) drop.add(o.id)
+  }
+  if (drop.size === 0) return scene
+  const objects = scene.objects
+    .filter((o) => !drop.has(o.id))
+    .map((o) => {
+      if (o.type !== 'text' || !o.captionOf || !drop.has(o.captionOf)) return o
+      const next = { ...o }
+      delete next.captionOf
+      delete next.captionSide
+      delete next.captionPosition
+      return next
+    })
+  const wires = scene.wires ? wiresWithout(scene.wires, drop) : undefined
+  return { ...scene, objects, ...(wires && wires.length > 0 ? { wires } : { wires: undefined }) }
 }
