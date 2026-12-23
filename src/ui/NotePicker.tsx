@@ -12,10 +12,10 @@ function deletedWhen(at: number): string {
 
 /**
  * N17, T5, T10 and rule 69: the notes under `notes/`, filtered by path and first line. Pressing one
- * puts a card of it in the middle of the view (`place`, Add note…) or points the selected missing card
+ * puts a card of it in the middle of the view (`place`, Insert existing note…) or points the selected missing card
  * at it (`relink`, Choose file…). Under the list, Recently deleted brings binned notes back.
  *
- * N4: a board shows a note on one card at most. Add note… lists a note the board shows with `On this
+ * N4: a board shows a note on one card at most. Insert existing note… lists a note the board shows with `On this
  * board` (pressing it selects that card); Choose file… does not offer a note another card shows.
  */
 export function NotePicker({ editor, mode }: { editor: Editor; mode: 'place' | 'relink' }) {
@@ -108,7 +108,7 @@ export function NotePicker({ editor, mode }: { editor: Editor; mode: 'place' | '
       ref={root}
       className="floating note-picker"
       role="dialog"
-      aria-label={mode === 'place' ? 'Add note' : 'Choose file'}
+      aria-label={mode === 'place' ? 'Insert existing note' : 'Choose file'}
       data-clipboard="own"
       onKeyDown={(e) => e.stopPropagation()}
     >
@@ -122,7 +122,7 @@ export function NotePicker({ editor, mode }: { editor: Editor; mode: 'place' | '
         onChange={(e) => setFilter(e.currentTarget.value)}
       />
       {notes === null ? null : notes.length === 0 ? (
-        <p className="note-picker-quiet">No notes yet. Turn a text into a note and it appears here.</p>
+        <p className="note-picker-quiet">No notes yet. Select a text box and choose Create Markdown note.</p>
       ) : shown.length === 0 ? (
         <p className="note-picker-quiet">No note matches.</p>
       ) : (

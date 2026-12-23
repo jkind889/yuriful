@@ -54,9 +54,9 @@ function PinChoices({ pins, open, close }: { pins: Marker[]; open(pin: Marker): 
     el.showModal()
     return () => el.close()
   }, [])
-  return <dialog ref={ref} className="annotation-editor pin-choices" aria-label="Choose a pin"
+  return <dialog ref={ref} className="annotation-editor pin-choices" aria-label="Choose an annotation"
     onKeyDown={e => e.stopPropagation()} onCancel={close}>
-    <strong>Choose a pin</strong>
+    <strong>Choose an annotation</strong>
     {pins.map(m => <button className="secondary-btn" key={m.image.id + ':' + m.pin.id}
       onClick={() => open(m)}>{m.number}. {m.pin.words}</button>)}
     <button className="text-btn" onClick={close}>Cancel</button>
@@ -71,7 +71,7 @@ function Composer({ draft, close, save, remove, disabled, ask, error }: {
   const [words, setWords] = useState(draft.words)
   const [sending, setSending] = useState(false)
   const pin = draft.mode === 'pin'
-  const title = pin ? 'Pin note' : 'Ask agent'
+  const title = pin ? 'Annotation' : 'Ask agent'
   useLayoutEffect(() => {
     const el = ref.current!
     el.showModal()
@@ -93,9 +93,9 @@ function Composer({ draft, close, save, remove, disabled, ask, error }: {
       {error && <p role="alert">{error}</p>}
       {ask && words === draft.words && <button type="button" className="text-btn" onClick={ask}>Ask about this area</button>}
       <div className="annotation-footer">
-        {remove && <button type="button" className="text-btn" disabled={disabled} onClick={remove}>Delete pin</button>}
+        {remove && <button type="button" className="text-btn" aria-label="Delete annotation" disabled={disabled} onClick={remove}>Delete</button>}
         <button type="button" className="secondary-btn" disabled={sending} onClick={close}>{disabled ? 'Close' : 'Cancel'}</button>
-        {!disabled && <button type="submit" className="primary-btn" disabled={sending || !words.trim()}>{pin ? 'Save note' : 'Post request'}</button>}
+        {!disabled && <button type="submit" className="primary-btn" disabled={sending || !words.trim()}>{pin ? 'Save annotation' : 'Post request'}</button>}
       </div>
     </form>
   </dialog>
@@ -194,8 +194,8 @@ export function Annotations({ ref, editor, board, state }: {
         const show = () => setHover({image: image.id, pin: pin.id})
         return <button type="button" key={image.id + ':' + pin.id} className="pin-marker" data-outside={at.outside}
           style={{ left: at.x * vp.zoom + vp.panX, top: at.y * vp.zoom + vp.panY }}
-          aria-label={multiple ? 'Choose from ' + group.length + ' pins' : 'Open pin ' + number + (at.outside ? ', outside crop' : '')}
-          title={multiple ? 'Choose a pin' : pin.words}
+          aria-label={multiple ? 'Choose from ' + group.length + ' annotations' : 'Open annotation ' + number + (at.outside ? ', outside crop' : '')}
+          title={multiple ? 'Choose an annotation' : pin.words}
           onMouseEnter={show} onMouseLeave={() => setHover(null)} onFocus={show} onBlur={() => setHover(null)}
           onClick={() => multiple ? setChoices(group) : openPin(group[0]!)}>
           {number}{multiple && '+'}

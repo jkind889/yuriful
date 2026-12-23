@@ -58,7 +58,7 @@ export function toolSession(folder: string, remote: boolean, takeVideo?: TakeVid
           { type: 'image' as const, data: still.data, mimeType: still.mimeType },
         ]),
         ...(pins ?? []).flatMap(pin => [
-          { type: 'text' as const, text: (pin.outside ? 'Outside crop: ' : 'Pin: ') + pin.words },
+          { type: 'text' as const, text: (pin.outside ? 'Annotation outside crop: ' : 'Annotation: ') + pin.words },
           { type: 'image' as const, data: pin.data, mimeType: pin.mimeType },
         ]),
       ],

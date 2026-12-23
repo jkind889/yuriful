@@ -126,7 +126,7 @@ test.describe('cancelling', () => {
     const { errors, at } = await open(page, [IMAGE, second])
     const before = await snapshotIdb(page)
     await page.keyboard.press(SELECT_ALL)
-    await expect(page.locator('.inspector-title')).toHaveText('2 objects')
+    await expect(page.locator('.inspector-title')).toHaveText('2 items')
     const handle = at(300, 200) // top-left corner of the selection (the first image's corner)
     await drag(page, handle, { x: handle.x + 150, y: handle.y + 100 }, { hold: true, steps: 10 })
     await page.keyboard.press('Escape')
@@ -134,7 +134,7 @@ test.describe('cancelling', () => {
     await waitAutosaveQuiet(page, test.info())
     expect(await snapshotIdb(page)).toEqual(before)
     await expect(undoButton(page)).toBeDisabled()
-    await expect(page.locator('.inspector-title')).toHaveText('2 objects') // the selection is re-formed
+    await expect(page.locator('.inspector-title')).toHaveText('2 items') // the selection is re-formed
     expect(errors).toEqual([])
   })
 
@@ -207,7 +207,7 @@ test.describe('a text that ends blank', () => {
     await page.keyboard.down('Shift')
     await page.mouse.click(at(CENTRE.x, CENTRE.y).x, at(CENTRE.x, CENTRE.y).y)
     await page.keyboard.up('Shift')
-    await expect(page.locator('.inspector-title')).toHaveText('Image') // not "2 objects" with a ghost
+    await expect(page.locator('.inspector-title')).toHaveText('Image') // not "2 items" with a ghost
     await pollStored(page, doc => doc.objects.map((o) => o.id)).toEqual(['img'])
     expect(errors).toEqual([])
   })
@@ -338,7 +338,7 @@ test.describe('scaling', () => {
     const before = (await storedDoc(page)).objects
 
     await page.keyboard.press(SELECT_ALL)
-    await expect(page.locator('.inspector-title')).toHaveText('2 objects')
+    await expect(page.locator('.inspector-title')).toHaveText('2 items')
     // Drag the top-left handle far up and left: asks for well over 2x about the bottom-right corner.
     const handle = at(300, 200)
     await drag(page, handle, { x: handle.x - 420, y: handle.y - 300 }, { steps: 12 })

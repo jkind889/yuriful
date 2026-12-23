@@ -15,7 +15,7 @@ import { vaultFonts } from './vaultFonts.ts'
  * commands `undescribed`, `claim-images`, `describe-image` and `similar` do (Slice 11, rule 76), and the
  * four stash tools through `agentInbox.ts`, as the commands `stash`, `capture`, `sort-stash` and
  * `propose-capture` do (Slice 12, rules 77 to 78).
- * The write tools create and rename boards, submit proposals, edit eligible cards, claim, answer and
+ * The write tools create and rename boards, submit proposals, edit eligible items, claim, answer and
  * ask beside a board, claim and describe images, or capture, sort and propose stash items.
  * Only create_board, preview_board, capture and list_stash may load pictures or pages from the web.
  * Nothing here finds, reads or writes a board in a way of its own. This file needs neither the protocol's library
@@ -112,16 +112,16 @@ const ARGUMENTS = {
   board: { type: 'string', what: 'a board’s file name or its title', schema: 'The board’s file name, with or without .board.jsonl, or its title, whatever the case.' },
   item: {
     type: 'string',
-    what: 'a frame’s name, a short label code, or the id of a frame or card',
-    schema: 'The id of a frame or card (with or without its leading ^), its short label code (e.g. K4, whatever the case), or a frame’s name, whatever the case.',
+    what: 'a frame’s name, a short label code, or the id of a frame or item',
+    schema: 'The id of a frame or item (with or without its leading ^), its short label code (e.g. K4, whatever the case), or a frame’s name, whatever the case.',
   },
-  query: { type: 'string', what: 'the words to look for', schema: 'The words to look for, separated by spaces. A word also matches inside a longer word (“rain” finds “grain”), and the words need not be on one line of the card. Put words in double quotes to find them together.' },
+  query: { type: 'string', what: 'the words to look for', schema: 'The words to look for, separated by spaces. A word also matches inside a longer word (“rain” finds “grain”), and the words need not be on one line of the item. Put words in double quotes to find them together.' },
   target: {
     type: 'string',
     what: '“viewport”, “selection”, “board”, a frame, or item ids and codes separated by commas',
-    schema: '“viewport” for what the open tab shows, “selection” for what is selected there, “board” for the whole saved board when no tab is open, a frame (its name, label code or id), or ids and label codes of frames and cards separated by commas.',
+    schema: '“viewport” for what the open tab shows, “selection” for what is selected there, “board” for the whole saved board when no tab is open, a frame (its name, label code or id), or ids and label codes of frames and items separated by commas.',
   },
-  labels: { type: 'boolean', what: 'true or false', schema: 'Whether to draw each frame’s and card’s label code on the picture. True when not given.' },
+  labels: { type: 'boolean', what: 'true or false', schema: 'Whether to draw each frame’s and item’s label code on the picture. True when not given.' },
   width: {
     type: 'integer',
     what: `a whole number from ${PICTURE_WIDTH.min} to ${PICTURE_WIDTH.max}`,
@@ -157,12 +157,12 @@ const ARGUMENTS = {
       '{ "kind": "add-wire", "from": a frame, "to": a frame, "arrow"?: true };',
       '{ "kind": "move", "items": [things], "place": … }; a frame moves with what it holds, a caption with its picture;',
       '{ "kind": "resize", "item": …, "times": 0.1 to 10 } or { "kind": "resize", "item": …, "width": … };',
-      '{ "kind": "style", "item": a text or caption id or code, "style": { "font": "serif", "fontSize": 32, "color": "#112233", "align": "center", "background": "#ffdd88" } }. Give only changed fields. Use list_fonts IDs or built-ins, size 6 to 400, align left/center/right. Background accepts #rrggbb, default or transparent (removes paper). Standalone text also accepts surface card or bare. For a frame use { "kind": "style", "item": frame, "style": { "fill": "#112233" } } or use transparent or default for fill.',
+      '{ "kind": "style", "item": a text or caption id or code, "style": { "font": "serif", "fontSize": 32, "color": "#112233", "align": "center", "background": "#ffdd88" } }. Give only changed fields. Use list_fonts IDs or built-ins, size 6 to 400, align left/center/right. Background accepts #rrggbb, default or transparent (removes paper). Standalone text also accepts surface "card" for paper or "bare" for no paper. For a frame use { "kind": "style", "item": frame, "style": { "fill": "#112233" } } or use transparent or default for fill.',
       '{ "kind": "words", "item": a text, "words": Markdown }, which replaces all of its words;',
       '{ "kind": "delete", "item": an image or a text };',
       '{ "kind": "caption", "image": …, "words": Markdown }.',
       'An addition may take "place" and "name". "place" is { "in": frame }, { "in": frame, "after": thing }, { "below": thing } or { "beside": thing }. Without a place or coordinates, Yuriful finds room. "name" lets a later change of the same proposal refer to it as "#name".',
-      'In an arranged frame, "below" and "beside" a card both put the next card after it in order. "in" appends unless you give "after". Masonry deals new cards to the shortest column at their turn.',
+      'In an arranged frame, "below" and "beside" an item both put the next item after it in order. "in" appends unless you give "after". Masonry deals new items to the shortest column at their turn.',
       'One proposal changes each thing once.',
     ].join(' '),
   },
@@ -171,7 +171,7 @@ const ARGUMENTS = {
   words: {
     type: 'string',
     what: 'your words in plain text',
-    schema: 'Plain text shown on the request card. Allow up to 2,000 characters for a question or 16,000 for an answer.',
+    schema: 'Plain text shown on the agent request. Allow up to 2,000 characters for a question or 16,000 for an answer.',
   },
   proposal: {
     type: 'string',
@@ -185,8 +185,8 @@ const ARGUMENTS = {
   },
   items: {
     type: 'array',
-    what: 'a list of the ids or label codes of the frames and cards you ask about',
-    schema: 'The frames and cards you ask about, each by its id or its label code (e.g. K4), as read_item names them.',
+    what: 'a list of the ids or label codes of the frames and items you ask about',
+    schema: 'The frames and items you ask about, each by its id or its label code (e.g. K4), as read_item names them.',
   },
   choices: { type: 'array', what: 'a list of the answers the owner can choose from, each a string', schema: 'The answers the owner can choose from, each a short line.' },
   title: { type: 'string', what: 'the new board’s title', schema: 'The new board’s title.' },
@@ -224,7 +224,7 @@ const ARGUMENTS = {
   style: {
     type: 'object',
     what: 'a board style object',
-    schema: 'Optional canvas colors, text defaults, spacing and frame or card positions. See get_board_design_guide for examples.',
+    schema: 'Optional canvas colors, text defaults, spacing and frame or item positions. See get_board_design_guide for examples.',
   },
   outline: {
     type: 'string',
@@ -232,7 +232,7 @@ const ARGUMENTS = {
     schema: [
       'Each "## " heading is a frame. Frames stand in one row in outline order unless style sets positions.',
       'A line "layout: masonry" (or column, grid, rows) under a heading sets its frame\'s layout; without one, a frame of mostly pictures gets masonry and any other column.',
-      'A smaller heading and the words under it make one card; the words between the "## " heading and the first smaller heading make one card; a list is one card.',
+      'A smaller heading and the words under it make one text box; the words between the "## " heading and the first smaller heading make one text box; a list is one text box.',
       `![description](image) is a picture of its own, from ${localOutline}. An italic line directly under it is its caption.`,
       'A line "links to: Name" under a heading wires its frame to the frame of that name.',
     ].join(' '),
@@ -286,7 +286,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'board_outline',
-    lead: 'Gives a board’s outline: its title, then each frame in reading order with its name, its anchor (^id) and how many images, videos and texts it holds, then the count of cards in no frame.',
+    lead: 'Gives a board’s outline: its title, then each frame in reading order with its name, its anchor (^id) and how many images, videos and texts it holds, then the count of items in no frame.',
     args: ['board'],
     readOnly: true,
     openWorld: false,
@@ -294,7 +294,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'read_board',
-    lead: 'Reads a whole board as Markdown: each frame is a heading with its cards under it in reading order, every frame and card ends with a line holding its anchor (^id), and the cards in no frame come last. A note card gives its file under notes/ and the note’s words as they are on disk now.',
+    lead: 'Reads a whole board as Markdown: each frame is a heading with its items under it in reading order, every frame and item ends with a line holding its anchor (^id), and the items in no frame come last. Each note includes its path under notes/ and the current contents of its Markdown file.',
     args: ['board'],
     readOnly: true,
     openWorld: false,
@@ -302,7 +302,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'read_item',
-    lead: 'A picture includes its descriptions, its source, its colours and its pinned regions, each region also as an image, even outside the current crop. Reads one frame, with everything under it, or one card of a board, exactly as it stands in read_board (a note card with its note’s words as they are on disk now), found by its id, its short label code (e.g. K4) or, for a frame, by its name; when nothing matches or two frames share the name, it says so and lists the frames with their ids.',
+    lead: 'A picture includes its descriptions, its source, its colours and its annotated regions, each region also as an image, even outside the current crop. Reads one frame, with everything under it, or one item of a board, exactly as it stands in read_board (notes use the current words on disk), found by its id, its short label code (e.g. K4) or, for a frame, by its name; when nothing matches or two frames share the name, it says so and lists the frames with their ids.',
     args: ['board', 'item'],
     readOnly: true,
     openWorld: false,
@@ -310,7 +310,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'find',
-    lead: 'Finds every card, caption, frame name, picture and board title, across all boards, that holds all the given words, in any order and whatever their case. Videos match by name and description. Pictures match by name, description, source and colour code. A note card is searched by its note’s words on disk now, and notes under notes/ that are on no board are listed after the boards. A word also matches inside a longer word (“rain” finds “grain”), and the words need not be on one line of the card. Put words in double quotes to find them together. Each hit gives the board, the frame, the anchor (^id) and the first line of it that holds one of the words.',
+    lead: 'Finds every item, caption, frame name, picture and board title, across all boards, that holds all the given words, in any order and whatever their case. Videos match by name and description. Pictures match by name, description, source and colour code. Search uses the current words in each note file, and notes under notes/ that are on no board are listed after the boards. A word also matches inside a longer word (“rain” finds “grain”), and the words need not be on one line of the item. Put words in double quotes to find them together. Each hit gives the board, the frame, the anchor (^id) and the first line of it that holds one of the words.',
     args: ['query'],
     readOnly: true,
     openWorld: false,
@@ -318,7 +318,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'live_context',
-    lead: 'Tells what the owner is looking at in Yuriful right now: the board open in the tab used most recently, each selected frame and card with its label code, anchor (^id) and words, and every frame and card in view. When Yuriful is not running or no tab is open on a board, it says so.',
+    lead: 'Tells what the owner is looking at in Yuriful right now: the board open in the tab used most recently, each selected frame and item with its label code, anchor (^id) and words, and every frame and item in view. When Yuriful is not running or no tab is open on a board, it says so.',
     args: [],
     readOnly: true,
     openWorld: false,
@@ -326,7 +326,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'read_picture',
-    lead: 'Draws a picture with label codes and a legend. The current view and selection need an open tab. With no tab open, Yuriful draws frames, cards or the whole board from the saved board. When Yuriful is offline, only saved frame pictures are available.',
+    lead: 'Draws a picture with label codes and a legend. The current view and selection need an open tab. With no tab open, Yuriful draws frames, items or the whole board from the saved board. When Yuriful is offline, only saved frame pictures are available.',
     args: ['target'],
     optional: ['board', 'labels', 'width'],
     readOnly: true,
@@ -345,7 +345,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'propose_changes',
-    lead: `Proposes changes to a board. First get a one-time 30-minute pass from preview_proposal for these exact changes on the current board. By default, nothing changes until the owner accepts. On agent-created boards with Allow direct edits enabled, eligible changes apply immediately, including to cards the owner edited. File-backed notes and changes sent while a tab is busy wait for approval. Give one line saying why and a list of changes. ${localProposal} Needs Yuriful running on the folder. Returns the proposal’s id and each change’s number, or the reasons for refusal.`,
+    lead: `Proposes changes to a board. First get a one-time 30-minute pass from preview_proposal for these exact changes on the current board. By default, nothing changes until the owner accepts. On agent-created boards with Allow direct edits enabled, eligible changes apply immediately, including to items the owner edited. File-backed notes and changes sent while a tab is busy wait for approval. Give one line saying why and a list of changes. ${localProposal} Needs Yuriful running on the folder. Returns the proposal’s id and each change’s number, or the reasons for refusal.`,
     args: ['board', 'reason', 'changes'],
     readOnly: false,
     openWorld: false,
@@ -362,7 +362,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'follow_up',
-    lead: 'Requires a one-time 30-minute pass from preview_proposal for these exact changes on the current board, even with Allow direct edits. Adds cards and updates untouched items directly on closed agent-created boards. With Allow direct edits enabled, eligible changes also apply to cards the owner edited and boards open in idle tabs. Personal boards, busy tabs and file-backed notes require approval. Needs Yuriful running on the folder.',
+    lead: 'Requires a one-time 30-minute pass from preview_proposal for these exact changes on the current board, even with Allow direct edits. Adds items and updates untouched items directly on closed agent-created boards. With Allow direct edits enabled, eligible changes also apply to items the owner edited and boards open in idle tabs. Personal boards, busy tabs and file-backed notes require approval. Needs Yuriful running on the folder.',
     args: ['board', 'reason', 'changes'],
     readOnly: false,
     openWorld: false,
@@ -400,7 +400,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'create_board',
-    lead: `Makes a new board from Markdown, marked unread with your name and the owner’s request. First use get_board_design_guide. Ground the design in the subject. Consider two distinct compositions and choose the one that best serves the brief. Preserve any alternatives the owner requested. Each ## heading makes a frame. Use style for frame fills, card backgrounds, typography, spacing and precise placement. Use list_fonts for imported faces. Inspect the image from preview_board and refine the draft before saving each requested board. Requires a one-time 30-minute pass from preview_board for the exact outline, style and pictures. Pictures come from ${localOutline}. Needs Yuriful running on the folder. Returns the saved board’s name.`,
+    lead: `Makes a new board from Markdown, marked unread with your name and the owner’s request. First use get_board_design_guide. Ground the design in the subject. Consider two distinct compositions and choose the one that best serves the brief. Preserve any alternatives the owner requested. Each ## heading makes a frame. Use style for frame fills, text and caption backgrounds, typography, spacing and precise placement. Use list_fonts for imported faces. Inspect the image from preview_board and refine the draft before saving each requested board. Requires a one-time 30-minute pass from preview_board for the exact outline, style and pictures. Pictures come from ${localOutline}. Needs Yuriful running on the folder. Returns the saved board’s name.`,
     args: ['title', 'request', 'outline'],
     optional: ['style'],
     readOnly: false,
@@ -418,7 +418,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'list_requests',
-    lead: 'Lists the requests the owner has pinned to a frame, a selection or part of a picture for agents, on a board or on every board when none is named: each with its id, its board, what it is about, the owner’s words and which agent has claimed it, if any. Claim one with claim_request before answering it. Needs Yuriful running on the folder.',
+    lead: 'Lists agent requests from the owner about a frame, a selection or part of a picture for agents, on a board or on every board when none is named: each with its id, its board, what it is about, the owner’s words and which agent has claimed it, if any. Claim one with claim_request before answering it. Needs Yuriful running on the folder.',
     args: [],
     optional: ['board'],
     readOnly: true,
@@ -449,7 +449,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'ask_question',
-    lead: 'Pins a question for the owner beside the frames or cards you are unsure about, with the choices they can answer from. The question is kept beside the board, not on it: the saved board stays unchanged. list_replies gives you the owner’s answer the next time you ask. Needs Yuriful running on the folder.',
+    lead: 'Posts a question for the owner beside the frames or items you are unsure about, with the choices they can answer from. The question is kept beside the board, not on it: the saved board stays unchanged. list_replies gives you the owner’s answer the next time you ask. Needs Yuriful running on the folder.',
     args: ['board', 'items', 'words', 'choices'],
     readOnly: false,
     openWorld: false,
@@ -458,7 +458,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'list_replies',
-    lead: 'Gives the owner’s answers to the questions you pinned with ask_question, on a board or on every board when none is named. Needs Yuriful running on the folder.',
+    lead: 'Gives the owner’s answers to the questions you posted with ask_question, on a board or on every board when none is named. Needs Yuriful running on the folder.',
     args: [],
     optional: ['board'],
     readOnly: true,

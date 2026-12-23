@@ -119,7 +119,7 @@ function pinLines(image: ImageRecord): string[] {
   const lines = image.pins.map((pin) => {
     const { x, y, width, height } = pin.region
     const outside = pinOutsideCrop(image, pin.region) ? ', outside the crop' : ''
-    return `- Pin (region x ${x}, y ${y}, ${width} × ${height} px${outside}): ${escapeWords(pin.words)}`
+    return `- Annotation (region x ${x}, y ${y}, ${width} × ${height} px${outside}): ${escapeWords(pin.words)}`
   })
   return [...lines, '']
 }

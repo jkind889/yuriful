@@ -73,7 +73,7 @@ export function createPhoneBoard(host: PhoneBoardHost): PhoneBoard & { bounds():
       else if (item.kind === 'image' || item.kind === 'video') {
         const rec = item.kind === 'image' ? item.image : item.video
         const fileName = host.assetFile(rec.assetId)
-        const alt = rec.agentDescription?.trim() || (item.kind === 'image' ? 'Picture' : 'Video')
+        const alt = rec.agentDescription?.trim() || (item.kind === 'image' ? 'Image' : 'Video')
         out.push({ kind: item.kind, id: rec.id, frameId, assetId: rec.assetId, fileName, alt, caption: null })
       } else if (item.kind === 'caption') {
         const picture = out.find((c) => c.id === item.image.id)

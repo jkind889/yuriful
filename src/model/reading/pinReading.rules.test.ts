@@ -30,8 +30,8 @@ describe('pins in the reading form', () => {
     const md = render(doc)
     expect(md).toBe(
       `${openingHeader(FILE, TITLE)}\n\n![sleeve.png](<../assets/sleeve-a1.png>)\n` +
-        '- Pin (region x 20, y 10.5, 40 × 20 px): this spacing\n' +
-        '- Pin (region x 0, y 0, 5 × 5 px): the \\*grain\\* here \\[too\\]\n' +
+        '- Annotation (region x 20, y 10.5, 40 × 20 px): this spacing\n' +
+        '- Annotation (region x 0, y 0, 5 × 5 px): the \\*grain\\* here \\[too\\]\n' +
         '\n^i1\n',
     )
     expect(standaloneAnchors(md)).toEqual(['^i1'])
@@ -54,15 +54,15 @@ describe('pins in the reading form', () => {
     })
     expect(render(doc)).toBe(
       `${openingHeader(FILE, TITLE)}\n\n![sleeve.png](<../assets/sleeve-a1.png>)\n` +
-        '- Pin (region x 0, y 0, 20 × 20 px, outside the crop): cropped away\n' +
-        '- Pin (region x 40, y 0, 20 × 20 px): half shown\n' +
+        '- Annotation (region x 0, y 0, 20 × 20 px, outside the crop): cropped away\n' +
+        '- Annotation (region x 40, y 0, 20 × 20 px): half shown\n' +
         '\n^i1\n\n*Caption:*\nSleeve\n^c1\n',
     )
   })
 
   it('an image whose file is missing still gives its pins', () => {
     const doc = makeDoc({ title: TITLE, objects: [makeImage('i1', { assetId: 'gone', pins: [{ id: 'p', region: { x: 1, y: 2, width: 3, height: 4 }, words: 'still here' }] })] })
-    expect(render(doc)).toBe(`${openingHeader(FILE, TITLE)}\n\n*(image: file missing)*\n- Pin (region x 1, y 2, 3 × 4 px): still here\n\n^i1\n`)
+    expect(render(doc)).toBe(`${openingHeader(FILE, TITLE)}\n\n*(image: file missing)*\n- Annotation (region x 1, y 2, 3 × 4 px): still here\n\n^i1\n`)
   })
 
   it('an image without pins is written as before', () => {

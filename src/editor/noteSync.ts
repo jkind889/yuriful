@@ -12,8 +12,8 @@
  *   words the board stored and cannot be changed, as a waiting copy cannot (N5): nothing typed is then
  *   replaced by the read. A read that fails is asked again every two seconds while the board names the
  *   note. All of them are read again when the live link comes back after a break (`reread`), which holds
- *   back no save. A note whose words the tab already has (`adopt`: Add note…, Choose file…, Turn into
- *   note, a copy's file) needs no read.
+ *   back no save. A note whose words the tab already has (`adopt`: Insert existing note…, Choose file…,
+ *   Create Markdown note, a copy's file) needs no read.
  * - S2. A card whose words differ from its file's (typed into, formatted, an undo or redo) writes them
  *   to the file, changing only the lines touched (`writeNoteMarkdown` over the file as last read, rule
  *   66), against the revision last read. A card that shows exactly what its file shows is not changed, whatever
@@ -41,7 +41,7 @@
  * - S7. A note whose last card goes from the board by a delete (or cut) goes to
  *   the bin unless a card on another board still names it (T7), with "<name> moved to the bin" and
  *   Undo. One whose card goes by Undo or Redo goes to the bin quietly, and only when this tab made the
- *   file or binned it before (a note placed with Add note… and then undone stays in `notes/`). A file
+ *   file or binned it before (a note placed with Insert existing note… and then undone stays in `notes/`). A file
  *   that cannot go to the bin (held by another program, say) stays, and a delete says so.
  * - S8. A card that comes back (Undo, Redo) naming a note this tab binned brings the file back from
  *   the bin (T7, T10).

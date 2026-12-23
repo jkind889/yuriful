@@ -317,7 +317,7 @@ test('oversized external stress text is rejected with a notice before mutating t
   await pointAt(page, 800, 560)
   await writeClipboard(page, 'x '.repeat(150_000))
   await page.keyboard.press('Control+v')
-  await expect(page.getByText('Text was not pasted: it is too long for a single card.')).toBeVisible()
+  await expect(page.getByText('This text is too long to paste into one text box.')).toBeVisible()
   expect(await count(page)).toBe(5)
   expect(await objects(page)).toHaveLength(3)
   await expect(undoButton(page)).toBeDisabled()

@@ -35,13 +35,13 @@ export async function agentRequest(folder: string, input: RequestInput, context:
     for (const board of boards) {
       let items: string[] | undefined
       if (action === 'ask') {
-        if (!Array.isArray(input.items) || !input.items.length) throw Error('Name the frames or cards to ask about.')
+        if (!Array.isArray(input.items) || !input.items.length) throw Error('Name the frames or items to ask about.')
         const all = readingItems(board.doc, readingOrderOf(board.doc))
         items = input.items.map(name => {
           if (typeof name !== 'string') throw Error('Give each item by name, label or id.')
           const hit = findReadingItem(all, name)
           const key = hit.found && idOf(hit.item)
-          if (!key) throw Error('Name one frame or card instead of “' + name + '”.')
+          if (!key) throw Error('Name one frame or item instead of “' + name + '”.')
           return key
         })
       }

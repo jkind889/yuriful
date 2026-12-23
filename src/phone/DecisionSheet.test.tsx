@@ -20,7 +20,7 @@ const proposal1: PhoneDecision = {
   id: 'p1',
   agent: 'Claude',
   reason: 'Add a one-line summary under the verdict',
-  changes: [{ says: 'Adds a text in Verdict', words: 'Glass beats foam' }],
+  changes: [{ says: 'Adds text in Verdict', words: 'Glass beats foam' }],
   warnings: [],
   acceptBlocked: null,
 }
@@ -99,7 +99,7 @@ describe('DecisionSheet', () => {
     expect(dialog?.textContent).toContain('Claude')
     expect(dialog?.textContent).toContain('1 of 2')
     expect(host.querySelector('h2')?.textContent).toBe(proposal1.reason)
-    expect(dialog?.textContent).toContain('Adds a text in Verdict')
+    expect(dialog?.textContent).toContain('Adds text in Verdict')
     expect(buttonByText('Reject')).toBeDefined()
     expect(buttonByText('Accept')).toBeDefined()
 
@@ -129,7 +129,7 @@ describe('DecisionSheet', () => {
   it('shows a few changes first and reveals all 40 behind Show all 40 changes', () => {
     const forty: PhoneDecision = {
       ...proposal1,
-      changes: Array.from({ length: 40 }, (_, i) => ({ says: 'Adds a text in “Field notes”', words: `Label number ${i + 1}` })),
+      changes: Array.from({ length: 40 }, (_, i) => ({ says: 'Adds text in “Field notes”', words: `Label number ${i + 1}` })),
     }
     renderSheet({ decisions: [forty], current: 'p1' })
 

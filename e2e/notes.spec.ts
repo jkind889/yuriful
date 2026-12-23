@@ -138,12 +138,13 @@ function wallObjects(folder: string): TextRecord[] {
   return parsed.board.objects.filter((o): o is TextRecord => o.type === 'text')
 }
 
-test('N16, T1, T4, T8: Turn into note names the file from the first line, drops frame links quietly, and Undo brings the text back as it was', async ({ browser }) => {
+test('N16, T1, T4, T8: Create Markdown note names the file from the first line, drops frame links quietly, and Undo brings the text back as it was', async ({ browser }) => {
   const frames: FrameRecord[] = [{ id: 'frame-sleeve', name: 'Sleeve', left: 700, top: 100, width: 300, height: 200 }]
   const plain = card('card-plain', { text: 'Pressing plan\nAsk about Sleeve', spans: [{ start: 24, end: 30, link: 'frame-sleeve' }] }, { left: 120, top: 140 })
   await withNotesBoard(browser, { objects: [plain], frames }, async ({ page, vault, note }) => {
     await select(page, 'card-plain')
-    await inspector(page).getByRole('button', { name: 'Turn into note', exact: true }).click()
+    await expect(inspector(page).locator('.inspector-title')).toHaveText('Text')
+    await inspector(page).getByRole('button', { name: 'Create Markdown note', exact: true }).click()
     const name = page.getByRole('textbox', { name: 'Note name', exact: true })
     await expect(name).toHaveValue('Pressing plan')
     await expect(name).toBeFocused()
@@ -153,11 +154,12 @@ test('N16, T1, T4, T8: Turn into note names the file from the first line, drops 
     await expect(name).toHaveCount(0)
     expect(fs.readdirSync(path.join(vault.folder, 'notes'))).toEqual([])
 
-    await inspector(page).getByRole('button', { name: 'Turn into note', exact: true }).click()
+    await inspector(page).getByRole('button', { name: 'Create Markdown note', exact: true }).click()
     await page.getByRole('textbox', { name: 'Note name', exact: true }).press('Enter')
     await pollForSave(() => note('Pressing plan.md')).toBe('Pressing plan\n\nAsk about Sleeve')
     await expect(fileField(page)).toHaveValue('Pressing plan')
     await waitSavedBoard(vault.folder, (objs) => objs.find((o) => o.id === 'card-plain')?.noteFile === 'Pressing plan.md')
+    await expect(inspector(page).locator('.inspector-title')).toHaveText('Note')
     const turned = (await savedObjects(vault.folder)).find((o) => o.id === 'card-plain')!
     expect(JSON.stringify(turned)).not.toContain('frame-sleeve')
 
@@ -177,7 +179,7 @@ test('N16, T1, T4, T8: Turn into note names the file from the first line, drops 
     await pollForSave(() => note('Pressing plan.md')).toBeNull()
     fs.writeFileSync(path.join(vault.folder, 'notes', 'Pressing plan.md'), 'Someone else’s\n', 'utf8')
     await select(page, 'card-plain')
-    await inspector(page).getByRole('button', { name: 'Turn into note', exact: true }).click()
+    await inspector(page).getByRole('button', { name: 'Create Markdown note', exact: true }).click()
     // The name it offers steps round the taken one; typed in, the taken name is refused.
     await expect(page.getByRole('textbox', { name: 'Note name', exact: true })).toHaveValue('Pressing plan 2')
     await page.getByRole('textbox', { name: 'Note name', exact: true }).fill('Pressing plan')
@@ -305,11 +307,11 @@ test('looking around a board and closing it asks nothing and leaves alone a file
   })
 })
 
-test('N17, T5, T10: Add note… places a note from notes/, and Recently deleted brings a binned one back', async ({ browser }) => {
+test('N17, T5, T10: Insert existing note… places a note from notes/, and Recently deleted brings a binned one back', async ({ browser }) => {
   const other = card('card-other', { text: 'Loose words' }, { left: 80, top: 80 })
   await withNotesBoard(browser, { objects: [other], notes: { 'Tracklist.md': 'Side A\n\nOne\n' } }, async ({ page, vault, note }) => {
-    await page.getByRole('button', { name: 'Add note…', exact: true }).click()
-    const picker = page.getByRole('dialog', { name: 'Add note', exact: true })
+    await page.getByRole('button', { name: 'Insert existing note…', exact: true }).click()
+    const picker = page.getByRole('dialog', { name: 'Insert existing note', exact: true })
     await picker.getByRole('searchbox', { name: 'Filter notes' }).fill('track')
     await picker.getByRole('button', { name: /Tracklist\.md/ }).click()
     await expect(picker).toHaveCount(0)
@@ -322,8 +324,8 @@ test('N17, T5, T10: Add note… places a note from notes/, and Recently deleted 
     await expect(page.locator('.toast')).toContainText('Tracklist.md moved to the bin')
     await pollForSave(() => note('Tracklist.md')).toBeNull()
 
-    await page.getByRole('button', { name: 'Add note…', exact: true }).click()
-    const again = page.getByRole('dialog', { name: 'Add note', exact: true })
+    await page.getByRole('button', { name: 'Insert existing note…', exact: true }).click()
+    const again = page.getByRole('dialog', { name: 'Insert existing note', exact: true })
     await again.getByRole('button', { name: 'Recently deleted (1)' }).click()
     await again.getByRole('button', { name: 'Restore Tracklist.md' }).click()
     await pollForSave(() => note('Tracklist.md')).toBe('Side A\n\nOne\n')
@@ -522,7 +524,7 @@ test('T3: an outside save changing the paragraphs above and below the caret keep
   })
 })
 
-test('N17, rule 69: a note emptied outside keeps its card across a save and a reload; an emptied card writes an empty file; Add note… places an empty file', async ({ browser }) => {
+test('N17, rule 69: a note emptied outside keeps its card across a save and a reload; an emptied card writes an empty file; Insert existing note… places an empty file', async ({ browser }) => {
   const n = card('card-empty', { text: 'cached', noteFile: 'Blank.md' }, { left: 120, top: 120 })
   const other = card('card-other', { text: 'Loose words' }, { left: 120, top: 400 })
   await withNotesBoard(browser, { objects: [n, other], notes: { 'Blank.md': 'Some words\n', 'Empty.md': '' } }, async ({ page, vault, notesDir, note }) => {
@@ -553,8 +555,8 @@ test('N17, rule 69: a note emptied outside keeps its card across a save and a re
     await pollForSave(() => note('Blank.md')).toBe('')
     await expect(cardEl(page, 'card-empty')).toHaveCount(1)
 
-    await page.getByRole('button', { name: 'Add note…', exact: true }).click()
-    const picker = page.getByRole('dialog', { name: 'Add note', exact: true })
+    await page.getByRole('button', { name: 'Insert existing note…', exact: true }).click()
+    const picker = page.getByRole('dialog', { name: 'Insert existing note', exact: true })
     await picker.getByRole('button', { name: /Empty\.md/ }).click()
     await expect(picker).toHaveCount(0)
     await waitSavedBoard(vault.folder, (objs) => objs.some((o) => o.noteFile === 'Empty.md'))

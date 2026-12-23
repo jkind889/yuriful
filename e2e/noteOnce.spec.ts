@@ -275,11 +275,11 @@ async function withNoteOnceBoard(
 }
 
 // =================================================================================================
-// N4.2: Add note… labels notes on this board, jumps/selects without adding or saving, filters both
+// N4.2: Insert existing note… labels notes on this board, jumps/selects without adding or saving, filters both
 // =================================================================================================
 
-// Holds N4.2 (and N4.1): Add note… marks notes already on this board with "On this board", selecting an in-view card without moving or saving, filtering both, and placing another note as today.
-test('N4.2: Add note… shows "On this board", selects an in-view card without moving view or saving, filters both, and still places another note', async ({
+// Holds N4.2 (and N4.1): Insert existing note… marks notes already on this board with "On this board", selecting an in-view card without moving or saving, filtering both, and placing another note as today.
+test('N4.2: Insert existing note… shows "On this board", selects an in-view card without moving view or saving, filters both, and still places another note', async ({
   browser,
 }) => {
   const pressing = card('card-pressing', { text: 'Sleeve pressing details', noteFile: 'Pressing notes.md' }, { left: 200, top: 160 })
@@ -303,9 +303,9 @@ test('N4.2: Add note… shows "On this board", selects an in-view card without m
       const historyBefore = snapshotVaultHistory(vault.folder)
       writes.clear()
 
-      // Open Add note…: Pressing notes.md carries "On this board", Tracklist.md does not.
-      await page.getByRole('button', { name: 'Add note…', exact: true }).click()
-      const picker = page.getByRole('dialog', { name: 'Add note', exact: true })
+      // Open Insert existing note…: Pressing notes.md carries "On this board", Tracklist.md does not.
+      await page.getByRole('button', { name: 'Insert existing note…', exact: true }).click()
+      const picker = page.getByRole('dialog', { name: 'Insert existing note', exact: true })
       const pressingRow = picker.getByRole('button', { name: /Pressing notes\.md/ })
       const tracklistRow = picker.getByRole('button', { name: /Tracklist\.md/ })
       await expect(pressingRow).toBeVisible()
@@ -344,8 +344,8 @@ test('N4.2: Add note… shows "On this board", selects an in-view card without m
       expect(snapshotVaultHistory(vault.folder)).toBe(historyBefore)
 
       // Choosing the other note still places a card as today.
-      await page.getByRole('button', { name: 'Add note…', exact: true }).click()
-      const pickerAgain = page.getByRole('dialog', { name: 'Add note', exact: true })
+      await page.getByRole('button', { name: 'Insert existing note…', exact: true }).click()
+      const pickerAgain = page.getByRole('dialog', { name: 'Insert existing note', exact: true })
       await pickerAgain.getByRole('button', { name: /Tracklist\.md/ }).click()
       await expect(pickerAgain).toHaveCount(0)
       await expect(page.locator('.scene-layer [data-id]')).toHaveCount(2)
@@ -356,8 +356,8 @@ test('N4.2: Add note… shows "On this board", selects an in-view card without m
   )
 })
 
-// Holds N4.2 (and N4.1): Add note… on a card scrolled far out of view selects it and brings it into view with no card added, no Undo and no save.
-test('N4.2: Add note… on a note whose card is far out of view selects it and brings it into view without adding or saving', async ({ browser }) => {
+// Holds N4.2 (and N4.1): Insert existing note… on a card scrolled far out of view selects it and brings it into view with no card added, no Undo and no save.
+test('N4.2: Insert existing note… on a note whose card is far out of view selects it and brings it into view without adding or saving', async ({ browser }) => {
   const far = card('card-far', { text: 'Far pressing details', noteFile: 'Pressing notes.md' }, { left: 2800, top: 2000 })
   await withNoteOnceBoard(
     browser,
@@ -376,8 +376,8 @@ test('N4.2: Add note… on a note whose card is far out of view selects it and b
       const historyBefore = snapshotVaultHistory(vault.folder)
       writes.clear()
 
-      await page.getByRole('button', { name: 'Add note…', exact: true }).click()
-      const picker = page.getByRole('dialog', { name: 'Add note', exact: true })
+      await page.getByRole('button', { name: 'Insert existing note…', exact: true }).click()
+      const picker = page.getByRole('dialog', { name: 'Insert existing note', exact: true })
       const pressingRow = picker.getByRole('button', { name: /Pressing notes\.md/ })
       await pressingRow.click()
 
@@ -472,11 +472,11 @@ test('N4.3: Choose file… omits notes already on this board, links to an unshow
 })
 
 // =================================================================================================
-// N4.4: Duplicate, paste and Turn into note stay unchanged
+// N4.4: Duplicate, paste and Create Markdown note stay unchanged
 // =================================================================================================
 
-// Holds N4.4 (and N4.1): Duplicate, paste and Turn into note each create a distinct file and leave no note on two cards.
-test('N4.4: Duplicate, paste and Turn into note each make a file of their own and keep one card per note', async ({ browser }) => {
+// Holds N4.4 (and N4.1): Duplicate, paste and Create Markdown note each create a distinct file and leave no note on two cards.
+test('N4.4: Duplicate, paste and Create Markdown note each make a file of their own and keep one card per note', async ({ browser }) => {
   const noteCard = card('card-note', { text: 'cached', noteFile: 'Pressing notes.md' }, { left: 120, top: 120 })
   const plainCard = card('card-plain', { text: 'Liner draft\nSecond line' }, { left: 120, top: 340 })
   await withNoteOnceBoard(
@@ -504,9 +504,9 @@ test('N4.4: Duplicate, paste and Turn into note each make a file of their own an
       expect(note('Pressing notes.md')).toBe('Matte sleeve\n')
       assertNoDuplicateNoteFiles(vault.folder)
 
-      // Turn into note on plain text makes "Liner draft.md".
+      // Create Markdown note on plain text makes "Liner draft.md".
       await select(page, 'card-plain')
-      await inspector(page).getByRole('button', { name: 'Turn into note', exact: true }).click()
+      await inspector(page).getByRole('button', { name: 'Create Markdown note', exact: true }).click()
       const nameInput = page.getByRole('textbox', { name: 'Note name', exact: true })
       await expect(nameInput).toHaveValue('Liner draft')
       await nameInput.press('Enter')
@@ -611,8 +611,8 @@ test('N4.5: proposals refuse a note already on this board (API & CLI) and a prop
   )
 })
 
-// Holds N4.5 (and N4.1): a proposal adding an unshown note accepts as today, and one whose note is placed via Add note… before deciding goes out of date in both the panel and CLI `proposals`.
-test('N4.5: a proposal adding an unshown note works as today, and goes out of date once placed via Add note… before deciding', async ({
+// Holds N4.5 (and N4.1): a proposal adding an unshown note accepts as today, and one whose note is placed via Insert existing note… before deciding goes out of date in both the panel and CLI `proposals`.
+test('N4.5: a proposal adding an unshown note works as today, and goes out of date once placed via Insert existing note… before deciding', async ({
   browser,
 }) => {
   test.setTimeout(90_000)
@@ -648,7 +648,7 @@ test('N4.5: a proposal adding an unshown note works as today, and goes out of da
       await expect(proposalsPanel(page)).toHaveCount(0)
 
       // 2. Proposal adding Tracklist.md (not yet on the board): filed fine, then person places
-      //    Tracklist.md with Add note… before deciding -> row goes out of date with "... was added to this board since.",
+      //    Tracklist.md with Insert existing note… before deciding -> row goes out of date with "... was added to this board since.",
       //    Accept is off, CLI `proposals` sees the same state and reason, and Reject works.
       const trackPost = await postProposal(vault, {
         reason: 'Add tracklist note',
@@ -659,9 +659,9 @@ test('N4.5: a proposal adding an unshown note works as today, and goes out of da
       const trackProp = trackPost.answer.proposal
       await expect(mark(page, trackProp.id, 1)).toBeVisible({ timeout: 15_000 })
 
-      // Person places Tracklist.md with Add note… before deciding.
-      await page.getByRole('button', { name: 'Add note…', exact: true }).click()
-      const picker = page.getByRole('dialog', { name: 'Add note', exact: true })
+      // Person places Tracklist.md with Insert existing note… before deciding.
+      await page.getByRole('button', { name: 'Insert existing note…', exact: true }).click()
+      const picker = page.getByRole('dialog', { name: 'Insert existing note', exact: true })
       await picker.getByRole('button', { name: /Tracklist\.md/ }).click()
       await expect(picker).toHaveCount(0)
       await waitSavedBoard(vault.folder, (objs) => objs.some((o) => o.noteFile === 'Tracklist.md'))
@@ -877,11 +877,11 @@ test('N4.7: the same note on two boards of one folder stays linked to its file a
 })
 
 // =================================================================================================
-// N4.1: Undo and Redo through Add note…, delete, Undo, Redo never leaves two cards of one note
+// N4.1: Undo and Redo through Insert existing note…, delete, Undo, Redo never leaves two cards of one note
 // =================================================================================================
 
-// Holds N4.1: Undo and Redo through Add note…, delete the card, Undo, Redo never leaves two cards naming the same noteFile.
-test('N4.1: Undo and Redo through Add note…, delete, Undo, Redo never leaves two cards of the same note', async ({ browser }) => {
+// Holds N4.1: Undo and Redo through Insert existing note…, delete the card, Undo, Redo never leaves two cards naming the same noteFile.
+test('N4.1: Undo and Redo through Insert existing note…, delete, Undo, Redo never leaves two cards of the same note', async ({ browser }) => {
   const other = card('card-other', { text: 'Loose words' }, { left: 80, top: 80 })
   await withNoteOnceBoard(
     browser,
@@ -892,9 +892,9 @@ test('N4.1: Undo and Redo through Add note…, delete, Undo, Redo never leaves t
     async ({ page, vault, note }) => {
       const countOfTracklist = () => readBoardOnDisk(vault.folder).objects.filter((o) => o.noteFile === 'Tracklist.md').length
 
-      // 1. Add note… places Tracklist.md (1 card).
-      await page.getByRole('button', { name: 'Add note…', exact: true }).click()
-      const picker = page.getByRole('dialog', { name: 'Add note', exact: true })
+      // 1. Insert existing note… places Tracklist.md (1 card).
+      await page.getByRole('button', { name: 'Insert existing note…', exact: true }).click()
+      const picker = page.getByRole('dialog', { name: 'Insert existing note', exact: true })
       await picker.getByRole('button', { name: /Tracklist\.md/ }).click()
       await expect(picker).toHaveCount(0)
       await waitSavedBoard(vault.folder, (objs) => objs.some((o) => o.noteFile === 'Tracklist.md'))
@@ -922,7 +922,7 @@ test('N4.1: Undo and Redo through Add note…, delete, Undo, Redo never leaves t
       expect(countOfTracklist()).toBe(0)
       assertNoDuplicateNoteFiles(vault.folder)
 
-      // 5. Undo twice back to before Add note… (1 card, then 0 cards).
+      // 5. Undo twice back to before Insert existing note… (1 card, then 0 cards).
       await toolbarUndo(page).click()
       await waitSavedBoard(vault.folder, (objs) => objs.some((o) => o.noteFile === 'Tracklist.md'))
       expect(countOfTracklist()).toBe(1)
@@ -933,7 +933,7 @@ test('N4.1: Undo and Redo through Add note…, delete, Undo, Redo never leaves t
       expect(countOfTracklist()).toBe(0)
       assertNoDuplicateNoteFiles(vault.folder)
 
-      // 6. Redo Add note…: back to 1 card, never 2.
+      // 6. Redo Insert existing note…: back to 1 card, never 2.
       await redoButton(page).click()
       await waitSavedBoard(vault.folder, (objs) => objs.some((o) => o.noteFile === 'Tracklist.md'))
       expect(countOfTracklist()).toBe(1)
@@ -1021,11 +1021,11 @@ test('N5: a note card cannot be typed into until its file is first read, so the 
         await expect(fileField(page)).toHaveValue('Pressing notes')
         await expect(fileField(page)).toBeDisabled()
         await expect(inspector(page).getByRole('button', { name: 'H1 (Heading 1)', exact: true })).toBeDisabled()
-        // It is still the note's card: Add note… on the note selects it and adds nothing.
+        // It is still the note's card: Insert existing note… on the note selects it and adds nothing.
         await page.mouse.click(EMPTY_CANVAS.x, EMPTY_CANVAS.y)
         await expect.poll(async () => (await readLiveContext(vault)).selectedIds).toEqual([])
-        await page.getByRole('button', { name: 'Add note…', exact: true }).click()
-        const placer = page.getByRole('dialog', { name: 'Add note', exact: true })
+        await page.getByRole('button', { name: 'Insert existing note…', exact: true }).click()
+        const placer = page.getByRole('dialog', { name: 'Insert existing note', exact: true })
         await expect(placer.getByRole('button', { name: /Pressing notes\.md/ })).toContainText('On this board')
         await placer.getByRole('button', { name: /Pressing notes\.md/ }).click()
         await expect(placer).toHaveCount(0)
@@ -1073,7 +1073,7 @@ test('N5: a note card cannot be typed into until its file is first read, so the 
 
 // Holds N4.3 (and N4.1): a note placed on the board while Choose file… is still reading it is not linked to the missing
 // card as well: the missing card stays missing and one card shows the note, on screen and in the saved board.
-test('N4.3: a note placed by Add note… while Choose file… reads it stays on one card; the missing card stays missing', async ({ browser }) => {
+test('N4.3: a note placed by Insert existing note… while Choose file… reads it stays on one card; the missing card stays missing', async ({ browser }) => {
   const cardA = card('card-a', { text: 'Last known words of A', noteFile: 'Missing A.md' }, { left: 120, top: 120 })
   await withNoteOnceBoard(
     browser,
@@ -1090,11 +1090,11 @@ test('N4.3: a note placed by Add note… while Choose file… reads it stays on 
       try {
         await chooser.getByRole('button', { name: /Note C\.md/ }).click()
         await read.seen
-        // Meanwhile Add note… places the same note (its own read is not held).
+        // Meanwhile Insert existing note… places the same note (its own read is not held).
         await page.keyboard.press('Escape')
         await expect(chooser).toHaveCount(0)
-        await page.getByRole('button', { name: 'Add note…', exact: true }).click()
-        const placer = page.getByRole('dialog', { name: 'Add note', exact: true })
+        await page.getByRole('button', { name: 'Insert existing note…', exact: true }).click()
+        const placer = page.getByRole('dialog', { name: 'Insert existing note', exact: true })
         await placer.getByRole('button', { name: /Note C\.md/ }).click()
         await expect(placer).toHaveCount(0)
         await expect(cardsOfC).toHaveCount(1)

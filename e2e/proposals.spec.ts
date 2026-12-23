@@ -579,7 +579,7 @@ test.describe('T56: row sentences, Proposed and Now blocks, status notes', () =>
       await openPanel(page, 9)
 
       const expectedSentences: Array<[number, string]> = [
-        [1, 'Adds a text in “Notes” (F4)'],
+        [1, 'Adds text in “Notes” (F4)'],
         [2, 'Adds an image with a caption in “Sleeves” (F3)'],
         [3, 'Adds the frame “Tour” beside “Notes” (F4)'],
         [4, 'Joins “Notes” (F4) to change 3 with a wire that ends in an arrow'],
@@ -1975,7 +1975,7 @@ test.describe('clipboard', () => {
       })
       await openPanel(page, 1)
       const row1 = proposalRow(page, p.id, 1)
-      await row1.getByText('Adds a text in “Notes” (F4)', { exact: true }).click()
+      await row1.getByText('Adds text in “Notes” (F4)', { exact: true }).click()
       await rowTickBox(row1, 1).click()
       await expect(rowTickBox(row1, 1)).toBeChecked()
 
@@ -2137,8 +2137,8 @@ test.describe('T67: change N in the panel', () => {
         ],
       })
       await openPanel(page, 4)
-      await expect(proposalRow(page, p.id, 3).locator('.proposal-row-says')).toHaveText('Adds a text in change 1')
-      await expect(proposalRow(page, p.id, 4).locator('.proposal-row-says')).toHaveText('Adds a text in change 2')
+      await expect(proposalRow(page, p.id, 3).locator('.proposal-row-says')).toHaveText('Adds text in change 1')
+      await expect(proposalRow(page, p.id, 4).locator('.proposal-row-says')).toHaveText('Adds text in change 2')
     })
   })
 })

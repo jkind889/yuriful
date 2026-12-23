@@ -80,7 +80,7 @@ test.describe('a board saved by milestone 1', () => {
 
     // Both objects really are there: select everything.
     await page.keyboard.press(SELECT_ALL)
-    await expect(page.locator('.inspector-title')).toHaveText('2 objects')
+    await expect(page.locator('.inspector-title')).toHaveText('2 items')
     await page.keyboard.press('Escape')
 
     // A frameless edit: still the milestone 1 document shape in a version 1 database.
@@ -243,7 +243,7 @@ test.describe('two tabs on one board', () => {
     await expect(status(first)).toContainText('Saved on this device')
     await expect(banner(first)).toHaveCount(0) // not "1 saved image could not be loaded"
     await first.keyboard.press(SELECT_ALL)
-    await expect(first.locator('.inspector-title')).toHaveText('2 objects')
+    await expect(first.locator('.inspector-title')).toHaveText('2 items')
     expect(errors).toEqual([])
   })
 })

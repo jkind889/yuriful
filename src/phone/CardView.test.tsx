@@ -143,8 +143,8 @@ describe('CardView — pictures and videos', () => {
     expect(link?.getAttribute('rel')).toBe('noopener noreferrer')
 
     // Single card should not show previous/next buttons
-    expect(container.querySelector('button[aria-label="Previous card"]')).toBeNull()
-    expect(container.querySelector('button[aria-label="Next card"]')).toBeNull()
+    expect(container.querySelector('button[aria-label="Previous item"]')).toBeNull()
+    expect(container.querySelector('button[aria-label="Next item"]')).toBeNull()
 
     const closeBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Close"]')
     expect(closeBtn).not.toBeNull()
@@ -391,8 +391,8 @@ describe('CardView — moving between cards (C4)', () => {
       root.render(<CardView cards={cards} current="c1" pictureUrl={() => 'blob:1'} onChange={onChange} onClose={vi.fn()} />)
     })
 
-    const prev = container.querySelector<HTMLButtonElement>('button[aria-label="Previous card"]')!
-    const next = container.querySelector<HTMLButtonElement>('button[aria-label="Next card"]')!
+    const prev = container.querySelector<HTMLButtonElement>('button[aria-label="Previous item"]')!
+    const next = container.querySelector<HTMLButtonElement>('button[aria-label="Next item"]')!
     expect(prev.disabled).toBe(true)
     expect(next.disabled).toBe(false)
     expect(container.textContent).toContain('1 of 3')
@@ -408,9 +408,9 @@ describe('CardView — moving between cards (C4)', () => {
     act(() => {
       root.render(<CardView cards={cards} current="c3" pictureUrl={() => 'blob:3'} onChange={onChange} onClose={vi.fn()} />)
     })
-    expect(container.querySelector<HTMLButtonElement>('button[aria-label="Next card"]')!.disabled).toBe(true)
-    expect(container.querySelector<HTMLButtonElement>('button[aria-label="Previous card"]')!.disabled).toBe(false)
-    act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Previous card"]')!.click())
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label="Next item"]')!.disabled).toBe(true)
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label="Previous item"]')!.disabled).toBe(false)
+    act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Previous item"]')!.click())
     expect(onChange).toHaveBeenCalledWith('c2')
   })
 

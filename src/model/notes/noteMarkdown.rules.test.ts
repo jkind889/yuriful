@@ -194,7 +194,7 @@ describe('T2 / N2 / N3 / N5: worked examples table (how formatted text is writte
   })
 })
 
-describe('N4 / N5 / T4: preserved constructs, quiet tidying, and Turn into note', () => {
+describe('N4 / N5 / T4: preserved constructs, quiet tidying, and Create Markdown note', () => {
   it('keeps H4-H6, tables, frontmatter, footnotes, link definitions, and unsupported HTML as rawBlock verbatim', () => {
     const src = [
       '---',

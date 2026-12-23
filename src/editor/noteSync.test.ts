@@ -1393,7 +1393,7 @@ describe('N5: words typed into a note are never replaced by the first reading of
     expect(files.ops('save')).toEqual([])
   })
 
-  it('N5.3: a note whose words the tab already has (Add note…, Choose file…, Turn into note, a copy’s file) can be changed at once, with no read', async () => {
+  it('N5.3: a note whose words the tab already has (Insert existing note…, Choose file…, Create Markdown note, a copy’s file) can be changed at once, with no read', async () => {
     files.put('Placed.md', 'Placed words\n')
     const reads = holdReads('Placed.md')
     sync.opened()

@@ -195,7 +195,7 @@ test.describe('drawing a frame with the Frame tool', () => {
 
     // Marquee the two images (the selected frame's interior is click-through) and nudge them.
     await drag(page, o.at(262, 162), o.at(800, 440))
-    await expect(title(page)).toHaveText('2 objects')
+    await expect(title(page)).toHaveText('2 items')
     await drag(page, o.at(400, 260), o.at(410, 268))
     const frameId = drawn.frames![0]!.id
     const owned = await storedWhen(page, (d) => d.objects.every((x) => x.frameId === frameId))
@@ -327,7 +327,7 @@ test.describe('hit testing and selection precedence', () => {
 
     // Enclosing all of B: the frame is taken too.
     await drag(page, o.at(1360, 130), o.at(1830, 540))
-    await expect(title(page)).toHaveText('2 objects')
+    await expect(title(page)).toHaveText('2 items')
     await page.keyboard.press('Delete')
     const doc = await storedWhen(page, (d) => d.objects.length === 1)
     expect((doc.frames ?? []).map((f) => f.id)).toEqual(['A', 'C', 'D']) // B went, with the image inside it
@@ -356,11 +356,11 @@ test.describe('hit testing and selection precedence', () => {
     await expect(title(page)).toHaveText('Image')
     await page.keyboard.down('Shift')
     await page.mouse.click(p2.x, p2.y)
-    await expect(title(page)).toHaveText('2 objects')
+    await expect(title(page)).toHaveText('2 items')
     await page.mouse.click(label.x, label.y) // inside the multi-selection's box, on the frame's label
-    await expect(title(page)).toHaveText('3 objects') // the frame was added; both images stay selected
+    await expect(title(page)).toHaveText('3 items') // the frame was added; both images stay selected
     await page.mouse.click(label.x, label.y)
-    await expect(title(page)).toHaveText('2 objects') // and removed again, alone
+    await expect(title(page)).toHaveText('2 items') // and removed again, alone
     await page.keyboard.up('Shift')
 
     await page.keyboard.press('Delete') // proves WHICH two are left: the images
@@ -404,7 +404,7 @@ test.describe('moving and resizing frames', () => {
     const picked = o.at(400, 290)
     await page.mouse.click(picked.x, picked.y)
     await page.keyboard.up('Shift')
-    await expect(title(page)).toHaveText('2 objects')
+    await expect(title(page)).toHaveText('2 items')
 
     // Dragged by the selected member (inside the selection's box).
     await drag(page, picked, { x: picked.x + 50, y: picked.y + 30 })
@@ -412,7 +412,7 @@ test.describe('moving and resizing frames', () => {
     expect(frameOf(doc, 'A')).toMatchObject({ left: 350, top: 230 })
     expect(obj(doc, 'picked')).toMatchObject({ left: 400, top: 280, frameId: 'A' }) // once, not twice
     expect(obj(doc, 'carried')).toMatchObject({ left: 510, top: 390, frameId: 'A' }) // carried once
-    await expect(title(page)).toHaveText('2 objects')
+    await expect(title(page)).toHaveText('2 items')
 
     // Dragged by the frame's label, which lies outside the selection's box: still the whole selection.
     const moved = { x: label.x + 50, y: label.y + 30 }
@@ -421,7 +421,7 @@ test.describe('moving and resizing frames', () => {
     expect(frameOf(doc, 'A')).toMatchObject({ left: 390, top: 250 })
     expect(obj(doc, 'picked')).toMatchObject({ left: 440, top: 300, frameId: 'A' })
     expect(obj(doc, 'carried')).toMatchObject({ left: 550, top: 410, frameId: 'A' })
-    await expect(title(page)).toHaveText('2 objects') // the press on the label did not collapse the selection
+    await expect(title(page)).toHaveText('2 items') // the press on the label did not collapse the selection
 
     await undoButton(page).click()
     await undoButton(page).click()
@@ -443,7 +443,7 @@ test.describe('moving and resizing frames', () => {
     await page.mouse.click(o.at(380, 270).x, o.at(380, 270).y) // picked
     await page.mouse.click(o.at(860, 480).x, o.at(860, 480).y) // far
     await page.keyboard.up('Shift')
-    await expect(title(page)).toHaveText('3 objects')
+    await expect(title(page)).toHaveText('3 items')
 
     // Plain press on the unselected frame B's label, inside the selection's box: the selection is dragged, B stays.
     const labelB = labelOf(o, B)
@@ -452,14 +452,14 @@ test.describe('moving and resizing frames', () => {
     expect(frameOf(moved, 'B')).toEqual(frameOf(before, 'B')) // the multi-selection body won (D2)
     expect(obj(moved, 'picked')).toMatchObject({ left: 390, top: 270 })
     expect(obj(moved, 'far')).toMatchObject({ left: 800, top: 440 })
-    await expect(title(page)).toHaveText('3 objects')
+    await expect(title(page)).toHaveText('3 items')
 
     // Shift-click on member frame A's label: only A leaves the selection.
     const labelAMoved = { x: labelA.x + 40, y: labelA.y + 20 }
     await page.keyboard.down('Shift')
     await page.mouse.click(labelAMoved.x, labelAMoved.y)
     await page.keyboard.up('Shift')
-    await expect(title(page)).toHaveText('2 objects')
+    await expect(title(page)).toHaveText('2 items')
     await page.keyboard.press('Delete') // proves which two were left: the images
     const after = await storedWhen(page, (d) => d.objects.length === 0)
     expect((after.frames ?? []).map((f) => f.id)).toEqual(['A', 'B'])
@@ -763,7 +763,7 @@ test.describe('frame panel and toolbar', () => {
     await page.keyboard.type('With contents')
     await withContents(page).click()
     await storedWhen(page, (d) => frameOf(d, 'A').name === 'With contents')
-    await expect(title(page)).toHaveText('2 objects')
+    await expect(title(page)).toHaveText('2 items')
 
     // Clicking Undo with a name still being typed: the name is committed, and is the step Undo takes back.
     // Nothing is lost: Redo returns it.
@@ -810,7 +810,7 @@ test.describe('frame panel and toolbar', () => {
     await page.mouse.click(label.x, label.y)
     await expect(itemCount(page)).toHaveText('2 items')
     await withContents(page).click()
-    await expect(title(page)).toHaveText('3 objects')
+    await expect(title(page)).toHaveText('3 items')
     await waitAutosaveQuiet(page, test.info())
     expect(withoutSizes(await storedDoc(page))).toEqual(withoutSizes(before)) // selecting records nothing
     await expect(undoButton(page)).toBeDisabled()
@@ -867,7 +867,7 @@ test.describe('frame panel and toolbar', () => {
     const moved = labelOf(o, big)
     await page.mouse.click(moved.x, moved.y)
     await withContents(page).click()
-    await expect(title(page)).toHaveText('3 objects')
+    await expect(title(page)).toHaveText('3 items')
     const grab = o.at(250, 250)
     await drag(page, grab, { x: grab.x + 40, y: grab.y + 30 }) // 80 x 60 in the scene at zoom 0.5
     const dragged = await storedWhen(page, (d) => frameOf(d, 'A').left === 280)
@@ -935,7 +935,7 @@ test.describe('a mixed selection', () => {
         await page.mouse.click(p.x, p.y)
       }
       await page.keyboard.up('Shift')
-      await expect(title(page)).toHaveText('4 objects')
+      await expect(title(page)).toHaveText('4 items')
     }
     const before = await storedDoc(page)
 
@@ -1076,7 +1076,7 @@ test.describe('one scale factor for everything in a selection that contains a fr
     const o = await openFramed(page, [small], [image('img', 105, 105, { scaleX: 0.05, scaleY: 0.05, frameId: 'S' }), text], view)
     const before = await storedDoc(page)
     await page.keyboard.press(SELECT_ALL)
-    await expect(title(page)).toHaveText('3 objects')
+    await expect(title(page)).toHaveText('3 items')
     const handle = o.at(130, 140) // bottom-right; the anchor is the top-left (100, 100)
     await drag(page, handle, o.at(114, 119), { steps: 12 }) // asks for about half
     const after = await storedWhen(page, (d) => frameOf(d, 'S').width !== 30)
@@ -1097,7 +1097,7 @@ test.describe('one scale factor for everything in a selection that contains a fr
     const before = await storedDoc(page)
     const untouched = await snapshotIdb(page)
     await page.keyboard.press(SELECT_ALL)
-    await expect(title(page)).toHaveText('2 objects')
+    await expect(title(page)).toHaveText('2 items')
     const handle = o.at(110, 200) // bottom-right; anchor top-left
 
     await drag(page, handle, o.at(107, 170), { steps: 8 }) // shrink: blocked, and NOT pushed up to 24
@@ -1134,7 +1134,7 @@ test.describe('one scale factor for everything in a selection that contains a fr
     const A = frameRec('A', 300, 200, 400, 300)
     const o = await openFramed(page, [A], [image('speck', 400, 300, { scaleX: 0.00001, scaleY: 0.00001, frameId: 'A' })])
     await page.keyboard.press(SELECT_ALL)
-    await expect(title(page)).toHaveText('2 objects')
+    await expect(title(page)).toHaveText('2 items')
     await drag(page, o.at(700, 500), o.at(460, 320), { steps: 12 }) // the frame to 160 x 120: a factor of 0.4
     const after = await storedWhen(page, (d) => frameOf(d, 'A').width !== 400)
     const k = frameOf(after, 'A').width / 400
@@ -1146,7 +1146,7 @@ test.describe('one scale factor for everything in a selection that contains a fr
     await reloadSettled(page)
     await expect(page.getByTestId('readonly-banner')).toHaveCount(0) // the stored document still parses
     await page.keyboard.press(SELECT_ALL)
-    await expect(title(page)).toHaveText('2 objects') // frame and image both intact
+    await expect(title(page)).toHaveText('2 items') // frame and image both intact
     expect(o.errors).toEqual([])
   })
 })
@@ -1169,7 +1169,7 @@ test.describe('a drifted owner', () => {
     await waitSaved(page)
 
     await page.keyboard.press(SELECT_ALL)
-    await expect(title(page)).toHaveText('3 objects')
+    await expect(title(page)).toHaveText('3 items')
     const grab = o.at(500, 300) // on the guest image, inside the selection
     await drag(page, grab, { x: grab.x + 60, y: grab.y + 20 })
     const moved = await storedWhen(page, (d) => frameOf(d, 'A').left === 360)

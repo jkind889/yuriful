@@ -155,7 +155,7 @@ function TextCard({ card, index, total, onPrev, onNext, onClose }: TextCardProps
     if (scrollParent) scrollParent.scrollTop = 0
   }, [card.id, card.record])
 
-  const label = card.record.text.trim().split('\n', 1)[0]?.slice(0, 60) || 'Text card'
+  const label = card.record.text.trim().split('\n', 1)[0]?.slice(0, 60) || (card.record.noteFile ? 'Note' : 'Text')
 
   return (
     <Sheet label={label} onClose={onClose}>
@@ -210,13 +210,13 @@ function TextCard({ card, index, total, onPrev, onNext, onClose }: TextCardProps
       >
         {total > 1 && (
           <div className="phone-text-nav">
-            <button type="button" className="phone-card-icon-btn" aria-label="Previous card" disabled={!hasPrev} onClick={onPrev}>
+            <button type="button" className="phone-card-icon-btn" aria-label="Previous item" disabled={!hasPrev} onClick={onPrev}>
               <PrevIcon />
             </button>
             <span className="phone-card-pos" aria-live="polite">
               {index + 1} of {total}
             </span>
-            <button type="button" className="phone-card-icon-btn" aria-label="Next card" disabled={!hasNext} onClick={onNext}>
+            <button type="button" className="phone-card-icon-btn" aria-label="Next item" disabled={!hasNext} onClick={onNext}>
               <NextIcon />
             </button>
           </div>
@@ -529,7 +529,7 @@ function PictureCard({ card, index, total, vault, url, onPrev, onNext, onClose }
         ? `translate3d(${view.x}px, ${view.y}px, 0) scale(${view.scale})`
         : undefined
 
-  const dialogLabel = card.alt || caption || (card.kind === 'video' ? 'Video' : 'Picture')
+  const dialogLabel = card.alt || caption || (card.kind === 'video' ? 'Video' : 'Image')
 
   return (
     <section
@@ -555,13 +555,13 @@ function PictureCard({ card, index, total, vault, url, onPrev, onNext, onClose }
       <div className="phone-card-bar">
         {total > 1 && (
           <div className="phone-card-nav">
-            <button type="button" className="phone-card-icon-btn" aria-label="Previous card" disabled={!hasPrev} onClick={onPrev}>
+            <button type="button" className="phone-card-icon-btn" aria-label="Previous item" disabled={!hasPrev} onClick={onPrev}>
               <PrevIcon />
             </button>
             <span className="phone-card-pos" aria-live="polite">
               {index + 1} of {total}
             </span>
-            <button type="button" className="phone-card-icon-btn" aria-label="Next card" disabled={!hasNext} onClick={onNext}>
+            <button type="button" className="phone-card-icon-btn" aria-label="Next item" disabled={!hasNext} onClick={onNext}>
               <NextIcon />
             </button>
           </div>
@@ -589,7 +589,7 @@ function PictureCard({ card, index, total, vault, url, onPrev, onNext, onClose }
         {url === null ? (
           <div className="phone-card-placeholder" role="status">
             {card.kind === 'video' ? <VideoIcon /> : <ImageIcon />}
-            <span>{card.kind === 'video' ? 'Video unavailable' : 'Picture unavailable'}</span>
+            <span>{card.kind === 'video' ? 'Video unavailable' : 'Image unavailable'}</span>
           </div>
         ) : card.kind === 'video' ? (
           <video ref={videoRef} className="phone-card-video" src={url} controls playsInline preload="metadata" aria-label={card.alt || caption || 'Video'} />
@@ -622,7 +622,7 @@ function PictureCard({ card, index, total, vault, url, onPrev, onNext, onClose }
             {owner && <p className="phone-card-owner">{owner}</p>}
             {agent && (
               <div className="phone-card-meta-group">
-                <span className="phone-card-meta-label">Notes</span>
+                <span className="phone-card-meta-label">Agent description</span>
                 <p className="phone-card-notes">{agent}</p>
               </div>
             )}

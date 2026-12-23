@@ -862,7 +862,7 @@ describe('L11, spec rules 31 and 33: the live tools on a folder Yuriful is not r
       ['describe_image', { description: 'Rain on glass' }, 'describe_image needs “asset”: an image’s asset, as claim_images gives it.'],
       ['describe_image', { asset: 'a.png' }, 'describe_image needs “description”: what the picture shows, in plain text.'],
       ['describe_image', { asset: 'a.png', description: '' }, 'describe_image needs “description”: what the picture shows, in plain text.'],
-      ['find_similar', { board: 'Blonde review' }, 'find_similar needs “item”: a frame’s name, a short label code, or the id of a frame or card.'],
+      ['find_similar', { board: 'Blonde review' }, 'find_similar needs “item”: a frame’s name, a short label code, or the id of a frame or item.'],
       ['find_similar', { item: 'K4' }, 'find_similar needs “board”: a board’s file name or its title.'],
     ]
     for (const [name, args, sentence] of cases) expect(await callTool(dir, name, args), `${name} ${JSON.stringify(args)}`).toEqual({ isError: true, text: `${CONTENT_NOTICE}\n\n${sentence}` })

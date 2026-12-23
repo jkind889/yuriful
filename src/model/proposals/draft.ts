@@ -345,7 +345,7 @@ function textOptions(
     if (coords.left !== undefined && (!('in' in place) || place.after !== undefined || arranged)) {
       refuse('Use “left” and “top” on the canvas or in a freeform frame without “after”.')
     }
-    if (arranged && width !== undefined) refuse('Omit “width” when the frame arranges its cards.')
+    if (arranged && width !== undefined) refuse('Omit “width” when the frame arranges its items.')
   }
   if (raw.surface === 'card' && raw.background === 'transparent') refuse('Use bare text for a transparent background.')
   const keys = TEXT_STYLE_FIELDS.filter(k => has(raw, k))

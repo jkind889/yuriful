@@ -4,7 +4,7 @@ import { blocksOfText } from './noteSync.ts'
 
 /** Why the phone view can't accept a proposal that would write to a note's file (D4 of the phone view). */
 export const NOTE_CHANGES = 'This changes a note. Accept it on the computer.'
-export const NOTE_GOES = 'This deletes the board’s last card for a note. Accept it on the computer.'
+export const NOTE_GOES = 'This removes a note from this board. Accept it on the computer.'
 
 const cardsByNote = (board: BoardState) => {
   const out = new Map<string, TextRecord[]>()

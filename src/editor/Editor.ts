@@ -336,7 +336,7 @@ export interface NoteSelectionInfo {
   pending: boolean
   /** Rule 67: changed outside, with the words before and after, and when. */
   outside: { before: string; after: string; at: number } | null
-  /** Turn into note applies: an unlocked text that is not a note or a caption, on an editable board. */
+  /** Create Markdown note applies: an unlocked text that is not a note or a caption, on an editable board. */
   canTurnInto: boolean
   /** The note's controls apply (the board is editable and the card unlocked). */
   canChange: boolean
@@ -433,7 +433,7 @@ export interface EditorState {
   copyOffer: { message: string; copying: boolean } | null
   /** Slice 5: the board is kept in a folder, which has notes. */
   notes: boolean
-  /** The note picker that is open: Add note… (`place`) or Choose file… for a missing note (`relink`). */
+  /** The note picker that is open: Insert existing note… (`place`) or Choose file… for a missing note (`relink`). */
   notePicker: 'place' | 'relink' | null
 }
 
@@ -6063,7 +6063,7 @@ export class Editor {
   private pasteExternalText(text: string, at: Point, capture?: InboxItem): boolean {
     if (isBlankTextDoc({ text })) return false
     if (text.length > MAX_EXTERNAL_PASTE_CHARS || countLines(text) > MAX_EXTERNAL_PASTE_LINES) {
-      this.notify('error', 'Text was not pasted: it is too long for a single card.')
+      this.notify('error', 'This text is too long to paste into one text box.')
       return false
     }
     const fontSize = this.newTextFontSize()
@@ -6131,7 +6131,7 @@ export class Editor {
     e.preventDefault()
     if (this.keyRepeating) return
     if (plain.length > MAX_EXTERNAL_PASTE_CHARS * 2) {
-      this.notify('error', 'Text was not pasted: it is too long for a single card.')
+      this.notify('error', 'This text is too long to paste into one text box.')
       return
     }
     const text = plain.replace(/\r\n?/g, '\n')
@@ -7341,7 +7341,7 @@ export class Editor {
     return obj && path !== undefined ? { obj, path } : null
   }
 
-  /** The one selected text Turn into note applies to (N16). */
+  /** The one selected text Create Markdown note applies to (N16). */
   private turnTarget(): FabricObject | null {
     const objs = this.canvas.getActiveObjects()
     const obj = objs.length === 1 ? objs[0] : undefined
@@ -7518,7 +7518,7 @@ export class Editor {
       : this.store.followLinkRename?.(changes, updatedBoards), board => followWikiLinks(board, changes))
   }
 
-  /** N16, T1: the name Turn into note offers: the text's first line made safe, with " 2" when `notes/` has it. */
+  /** N16, T1: the name Create Markdown note offers: the text's first line made safe, with " 2" when `notes/` has it. */
   async suggestNoteName(): Promise<string> {
     const obj = this.turnTarget()
     const td = obj ? textDataOf(obj) : undefined
@@ -7606,7 +7606,7 @@ export class Editor {
     const box = source && this.boxOfItem(source)
     const at = box ? { x: box.right + 24 + rec.width / 2, y: box.top + this.scene.measureRecord(rec).height / 2 } : this.viewCenterScene()
     const added = this.addCopies({ scene: { frames: [], objects: [rec] }, selected: new Set([rec.id]) }, { at })
-    if (!added) return 'Could not put the note on the board. It is available in Add note.'
+    if (!added) return 'Could not put the note on the board. Find it under Insert existing note.'
     const placed = beside ? this.noteCardOf(answer.path) : null
     if (placed) this.revealBox(this.boxOfItem(placed))
     return null
