@@ -15,7 +15,7 @@ import { boxOf as docBoxOf } from '../src/model/sizes.ts'
 import { findImageFile } from '../src/model/vaultNames.ts'
 import { dropChanges, proposeDrop, type DropInput } from './agentDrop.ts'
 import type { VideoUpload } from './agentInbox.ts'
-import { IMAGE_NOT_ATTACHED, VIDEO_NOT_ATTACHED, type Proposer } from './agentProposals.ts'
+import { IMAGE_NOT_ATTACHED, VIDEO_NOT_ATTACHED, previewProposal, proposeChanges, type Proposer } from './agentProposals.ts'
 import { macEditor, type Role } from './macEditor.ts'
 import { macImages } from './macImages.ts'
 import { apiRequest, makePng, makeSecondDoc, proposalsDirOf, readStoredProposals, saveUpdatedBoard, sendHttp, startProposalServer, stubPreviewRenderer, type ProposalServer } from './proposals.testkit.ts'
@@ -728,6 +728,44 @@ describe('proposeDrop for a remote caller', () => {
       expect(await drop(input, { remote: true, uploads })).toEqual({ ok: false, sentence })
     }
     for (const spy of touched) for (const [given] of spy.mock.calls) expect(String(given)).not.toMatch(/before\.png|demo\.mp4|NOTES\.md|mac-\d/)
+    expect(draw).not.toHaveBeenCalled()
+    expect(stored()).toEqual([])
+  })
+
+  it.each([
+    ['boards', ['Yuriful could not send this update.', 'Yuriful could not preview this proposal.', 'Yuriful could not take the proposal.']],
+    // The running Yuriful is what fails here, and its answer is what must not be passed on.
+    ['assets', ['Yuriful could not send this update.', 'Yuriful could not preview this proposal.']],
+  ])('says nothing of this computer when %s cannot be read', async (name, sentences) => {
+    const { s, draw, cwd, drop, stored } = await open()
+    const blocked = path.join(s.dir, name)
+    const readdir = fs.readdirSync
+    let armed = false
+    vi.spyOn(fs, 'readdirSync').mockImplementation(((dir: fs.PathLike, ...rest: unknown[]) => {
+      if (armed && path.resolve(String(dir)) === blocked) throw Object.assign(new Error(`EACCES: permission denied, scandir '${blocked}'`), { code: 'EACCES' })
+      return Reflect.apply(readdir, fs, [dir, ...rest])
+    }) as typeof fs.readdirSync)
+    const image = path.join(cwd, 'before.png')
+    const attempts = (who: Proposer) => [
+      () => drop({ note: 'x', images: [who.remote ? 'mac-1' : image] }, who),
+      () => previewProposal(s.dir, { board: s.boardFile }, who),
+      ...(name === 'boards' ? [() => proposeChanges(s.dir, { board: s.boardFile, changes: [{ kind: 'add-text', words: 'x' }], reason: 'x' }, who)] : []),
+    ]
+    const refusals = async (who: Proposer) => {
+      const found: string[] = []
+      for (const attempt of attempts(who)) {
+        armed = true
+        const answer = await attempt()
+        armed = false
+        expect(answer.ok).toBe(false)
+        found.push(words(answer))
+      }
+      return found
+    }
+    const remote = await refusals({ agent: 'Mac', remote: true, uploads: attachedImages() })
+    expect(remote).toEqual(sentences)
+    // Someone at this computer is told all of it.
+    for (const sentence of await refusals({ agent: 'Local' })) expect(sentence).toContain(blocked)
     expect(draw).not.toHaveBeenCalled()
     expect(stored()).toEqual([])
   })

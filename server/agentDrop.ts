@@ -20,7 +20,7 @@ import { MAX_NOTE_BYTES } from '../src/model/notes/index.ts'
 import { MAX_PROPOSAL_ITEMS, modelName, readDraft } from '../src/model/proposals/index.ts'
 import type { DraftChange } from '../src/model/proposals/index.ts'
 import { cardBlocks } from '../src/model/proposals/shared.ts'
-import { DRIFTED, IMAGE_NOT_ATTACHED, VIDEO_NOT_ATTACHED, formatChecks, previewProposal, proposeChanges } from './agentProposals.ts'
+import { DRIFTED, IMAGE_NOT_ATTACHED, VIDEO_NOT_ATTACHED, failureSentence, formatChecks, previewProposal, proposeChanges } from './agentProposals.ts'
 import type { Bound, LocalImage, Proposer } from './agentProposals.ts'
 import { boundedChunks, errorCode } from './files.ts'
 import { imageInfo } from './imageInfo.ts'
@@ -262,6 +262,6 @@ export async function proposeDrop(folder: string, input: DropInput, who: Propose
   try {
     return await drop(folder, input, who)
   } catch (e) {
-    return { ok: false, sentence: e instanceof Refusal ? e.message : `Yuriful could not send this update: ${e instanceof Error ? e.message : String(e)}` }
+    return { ok: false, sentence: failureSentence(e, who, 'Yuriful could not send this update') }
   }
 }

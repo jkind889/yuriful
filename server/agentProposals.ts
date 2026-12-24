@@ -84,6 +84,17 @@ export interface Bound {
 export const IMAGE_NOT_ATTACHED = 'Remote proposals require an attached image. Use the Mac client to import a file.'
 export const VIDEO_NOT_ATTACHED = 'Remote proposals require a video attached by the Mac client.'
 
+/** What the server said went wrong, or `otherwise`. Its unexpected errors can hold a path of this computer, which a remote caller is not told. */
+const detailOf = (json: Record<string, unknown> | undefined, who: Proposer, otherwise: string): string =>
+  typeof json?.detail === 'string' && !(who.remote && json.error === 'internal') ? json.detail : otherwise
+
+/** The sentence a call ends with when `e` stopped it. What an unexpected error says can hold a path of this computer, so a remote caller is told `failed` alone. */
+export function failureSentence(e: unknown, who: Proposer, failed: string): string {
+  if (e instanceof Refusal) return e.message
+  if (who.remote && !(e instanceof VideoRefusal)) return `${failed}.`
+  return `${failed}: ${e instanceof Error ? e.message : String(e)}`
+}
+
 const codeOf = (e: unknown) => (e instanceof ServerRefusal && e.code !== undefined ? { code: e.code } : {})
 
 const notRunning = (folder: string) => new Refusal(`Yuriful is not running on ${path.basename(folder)}. Start it to propose changes.`)
@@ -301,9 +312,9 @@ function proposedText(proposal: Proposal, board: { file: string; doc: BoardDoc }
 }
 
 /** Avoid uploading large pictures for an already stale draft. The final POST checks again under the board lock. */
-export async function checkBeforeUpload(running: { port: number; token: string }, agent: string | undefined, fingerprint: string, board?: string, passId?: string) {
-  const answer = await ask(running, 'POST', '/api/preview/check', JSON.stringify({ fingerprint, board, passId }), 'application/json', agent)
-  if (!answer?.json.ok) throw new ServerRefusal(String(answer?.json.detail ?? 'Yuriful could not check the preview.'), answer?.json.error)
+export async function checkBeforeUpload(running: { port: number; token: string }, who: Proposer, fingerprint: string, board?: string, passId?: string) {
+  const answer = await ask(running, 'POST', '/api/preview/check', JSON.stringify({ fingerprint, board, passId }), 'application/json', who.agent)
+  if (!answer?.json.ok) throw new ServerRefusal(detailOf(answer?.json, who, 'Yuriful could not check the preview.'), answer?.json.error)
 }
 
 /** What a preview's checks found; `revise` closes the list when they refused something. */
@@ -335,7 +346,7 @@ export async function previewProposal(folder: string, given: { board: string; ch
     try {
       for (const video of await readVideos(changes, who, bound.expectedVideoHashes)) {
         const { json } = await sendLocalVideo(running, video, who, bound, {})
-        if (!json.ok || typeof json.id !== 'string') throw new Refusal(String(json.detail ?? 'Could not stage the video.'))
+        if (!json.ok || typeof json.id !== 'string') throw new Refusal(detailOf(json, who, 'Could not stage the video.'))
         videos.push({ file: video.file, name: video.name, previewVideoId: json.id })
       }
       reply = await ask(running, 'POST', `/api/boards/${encodeURIComponent(board.file)}/preview-proposal`, JSON.stringify({ changes, assets, videos, ...tiesOf(given), ...(changes.length > 0 && { passId: bound.passId }) }), 'application/json', who.agent)
@@ -344,7 +355,7 @@ export async function previewProposal(folder: string, given: { board: string; ch
       throw e
     }
     const result = reply?.json
-    if (!result?.ok && result?.error !== 'check-failed') throw new ServerRefusal(Array.isArray(result?.refusals) ? result.refusals.join('\n') : String(result?.detail ?? 'Yuriful could not preview this proposal.'), result?.error)
+    if (!result?.ok && result?.error !== 'check-failed') throw new ServerRefusal(Array.isArray(result?.refusals) ? result.refusals.join('\n') : detailOf(result, who, 'Yuriful could not preview this proposal.'), result?.error)
     const picture = (value: unknown) => {
       const image = value as PreviewImageResult
       if (image?.mimeType !== 'image/png' || typeof image.dataBase64 !== 'string') throw new Refusal('Yuriful could not draw this preview.')
@@ -364,7 +375,8 @@ export async function previewProposal(folder: string, given: { board: string; ch
     const text = `Review the numbered changes.${kept} Submit them once within 30 minutes, before the board changes.`
     return { ok: true, text: checks ? text + '\n' + checks : text, stills, checks: found, ...from }
   } catch (e) {
-    return { ok: false, sentence: e instanceof Error ? e.message : 'Yuriful could not preview this proposal.', ...codeOf(e) }
+    const known = e instanceof Refusal || e instanceof VideoRefusal || (!who.remote && e instanceof Error)
+    return { ok: false, sentence: known ? e.message : 'Yuriful could not preview this proposal.', ...codeOf(e) }
   }
 }
 
@@ -392,7 +404,7 @@ async function propose(folder: string, given: Proposed, who: Proposer, followUp:
   if (good.length || videos.length) {
     const hashes = new Map(good.map(g => [g.file, proposalImageHash(g.bytes, canonicalImageName(g.name ?? path.basename(g.file), g.info.type))]))
     for (const video of videos) hashes.set(video.file, video.hash)
-    await checkBeforeUpload(running, who.agent, proposalChangesFingerprint(given.changes, hashes, { supersedes: given.supersedes, request: linked.request, rows: linked.rows }), board.file, bound.passId)
+    await checkBeforeUpload(running, who, proposalChangesFingerprint(given.changes, hashes, { supersedes: given.supersedes, request: linked.request, rows: linked.rows }), board.file, bound.passId)
   }
 
   // The largest goes first: if the server finds it too large, nothing has been stored, and the limit it names judges the rest.
@@ -413,7 +425,7 @@ async function propose(folder: string, given: Proposed, who: Proposer, followUp:
         checkDraft(folder, board.doc, linked, standIns(over), videos)
         throw new Refusal(`${image.file} is larger than the ${bytesWords(limit)} an image can be.`)
       }
-      if (answer.json.ok !== true) throw new Refusal(`${image.file} could not be stored: ${typeof answer.json.detail === 'string' ? answer.json.detail : `Yuriful answered ${answer.status}.`}`)
+      if (answer.json.ok !== true) throw new Refusal(`${image.file} could not be stored: ${detailOf(answer.json, who, `Yuriful answered ${answer.status}.`)}`)
       uploadedIds.push(id)
       stored.set(image.file, { asset: id, width: image.info.width, height: image.info.height })
     }
@@ -421,7 +433,7 @@ async function propose(folder: string, given: Proposed, who: Proposer, followUp:
     for (const video of videos) {
       const asset = newId()
       const { json } = await sendLocalVideo(running, video, who, bound, { asset })
-      if (!json.ok) throw new Refusal(String(json.detail ?? 'Could not upload the video.'))
+      if (!json.ok) throw new Refusal(detailOf(json, who, 'Could not upload the video.'))
       uploadedIds.push(asset)
       uploaded.set(video.file, { asset })
     }
@@ -435,7 +447,7 @@ async function propose(folder: string, given: Proposed, who: Proposer, followUp:
     }
     if (json.ok) return proposedText(json.proposal, board)
     if (json.error === 'invalid-draft') throw new Refusal(json.refusals.join('\n'))
-    throw new ServerRefusal('detail' in json && typeof json.detail === 'string' ? json.detail : `Yuriful could not take the proposal: it answered ${answer.status}.`, json.error)
+    throw new ServerRefusal(detailOf(answer.json, who, `Yuriful could not take the proposal: it answered ${answer.status}.`), json.error)
   } catch (e) {
     if (uploadedIds.length) {
       await ask(running, 'POST', '/api/proposals/abort-uploads', JSON.stringify({ ids: uploadedIds }), 'application/json', who.agent).catch(() => null)
@@ -452,7 +464,7 @@ export async function proposeChanges(folder: string, given: Proposed, who: Propo
   try {
     return { ok: true, text: await propose(folder, given, who, followUp, bound) }
   } catch (e) {
-    return { ok: false, sentence: e instanceof Refusal ? e.message : `Yuriful could not take the proposal: ${e instanceof Error ? e.message : String(e)}`, ...codeOf(e) }
+    return { ok: false, sentence: failureSentence(e, who, 'Yuriful could not take the proposal'), ...codeOf(e) }
   }
 }
 

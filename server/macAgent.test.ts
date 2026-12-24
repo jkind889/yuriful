@@ -79,6 +79,7 @@ it('runs the Mac client through expiry and lost replies, keeping local paths off
   const deleteStatuses: number[] = []
   let failUploadAt = 0
   let uploadCount = 0
+  let expireAfterUpload = 0
   proxy.prependListener('request', (req, res) => {
     if (req.method === 'POST') posts++
     if (req.method === 'DELETE' && req.url?.startsWith('/mcp/upload/')) {
@@ -89,6 +90,7 @@ it('runs the Mac client through expiry and lost replies, keeping local paths off
       failUploadAt = 0
       req.socket.destroy()
     }
+    if (expireAfterUpload > 0 && req.method === 'POST' && req.url === '/mcp/upload' && --expireAfterUpload === 0) res.once('finish', () => void mcp.close())
   })
   proxy.listen(0, '127.0.0.1')
   await once(proxy, 'listening')
@@ -189,6 +191,16 @@ it('runs the Mac client through expiry and lost replies, keeping local paths off
     expect(readStoredProposals(vault.dir, vault.boardId).find(p => p.run === 'mac-drop')).toMatchObject({ author: { name: 'Mac' }, items: [
       { kind: 'add-text', words: '## From the Mac' }, { kind: 'add-image', sourceWidth: 14 }, { kind: 'add-image', sourceWidth: 17 }, { kind: 'add-video' }, { kind: 'add-video' },
     ] })
+    // The session ends after the first of two uploads, then after both. The drop arrives whole, once.
+    for (const [ends, sent] of [[1, 5], [2, 6]] as const) {
+      expireAfterUpload = ends
+      const run = 'mac-expired-' + ends
+      const beforeExpiry = posts
+      const again = await call('propose_drop', { board, images: [a], videos: [video, secondVideo], run })
+      expect(again.result?.isError, JSON.stringify(again)).toBe(false)
+      expect(posts).toBe(beforeExpiry + sent + 2) // Two of them open the new session.
+      expect(readStoredProposals(vault.dir, vault.boardId).filter(p => p.run === run).map(p => p.items.map(i => i.kind))).toEqual([['add-image', 'add-video', 'add-video']])
+    }
     for (const text of ['lost', 'ambiguous']) {
       const count = posts
       expect((await call('capture', { text })).error).toBeTruthy()
@@ -213,17 +225,34 @@ it('sends the files of propose_drop as attachments and uploads, and refuses bad 
   const clipBytes = (n: number) => { const bytes = Buffer.alloc(2_000, n); bytes.writeUInt32BE(24); bytes.write('ftypisom', 4); return bytes }
   const clips = [1, 2, 3].map(n => put(`Clip ${n}.mp4`, clipBytes(n)))
 
-  // A host that only records what reaches it.
+  // A host that records what reaches it. Like the real one, it knows an upload only in the session it came in on.
   const seen: string[] = []
   const uploads: Buffer[] = []
-  const calls: object[] = []
+  const calls: { arguments: { videos?: string[]; changes?: { file: string }[]; video?: string } }[] = []
+  const sessions = new Map<string, Set<string>>()
+  let opened = 0
   let failUpload = 0
-  let expire = false
+  /** The session ends right after this many uploads of a call, or after every one. */
+  let expireAfter: number | 'each' = 0
+  let failCall: 'drop' | '404' | undefined
   const server = http.createServer(async (req, res) => {
     const parts: Buffer[] = []
     for await (const part of req) parts.push(part as Buffer)
     const body = Buffer.concat(parts)
     const json = (value: object, headers = {}) => { res.writeHead(200, { 'content-type': 'application/json', ...headers }).end(JSON.stringify(value)) }
+    const message = req.url === '/mcp' && req.method === 'POST' ? JSON.parse(body.toString('utf8')) : {}
+    if (message.method === 'initialize') {
+      const id = 'session-' + ++opened
+      sessions.set(id, new Set())
+      return json({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: '2025-06-18' } }, { 'mcp-session-id': id })
+    }
+    const session = String(req.headers['mcp-session-id'])
+    const held = sessions.get(session)
+    if (!held) {
+      if (req.method !== 'DELETE') seen.push('expired')
+      res.writeHead(404, { 'x-yuriful-session': 'expired' }).end()
+      return
+    }
     if (req.url !== '/mcp') {
       if (req.method === 'DELETE') {
         seen.push('discard ' + req.url!.split('/').at(-1))
@@ -236,21 +265,20 @@ it('sends the files of propose_drop as attachments and uploads, and refuses bad 
         return
       }
       seen.push('upload ' + decodeURIComponent(String(req.headers['x-yuriful-name'])))
+      held.add('up-' + uploads.length)
+      if (expireAfter === 'each' || expireAfter === uploads.length) sessions.delete(session)
       return json({ uploadId: 'up-' + uploads.length })
     }
-    const message = req.method === 'POST' ? JSON.parse(body.toString('utf8')) : {}
     if (message.id === undefined) {
       res.writeHead(202).end()
-    } else if (message.method === 'initialize') {
-      json({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: '2025-06-18' } }, { 'mcp-session-id': 'session' })
-    } else if (expire) {
-      expire = false
-      seen.push('expired')
-      res.writeHead(404, { 'x-yuriful-session': 'expired' }).end()
     } else {
       seen.push('call')
       calls.push(message.params)
-      json({ jsonrpc: '2.0', id: message.id, result: { isError: false, content: [] } })
+      const { videos = [], changes = [], video } = message.params.arguments
+      for (const id of [...videos, ...changes.map((change: { file: string }) => change.file), ...(video ? [video] : [])]) if (!held.has(id)) seen.push('stale ' + id)
+      if (failCall === 'drop') req.socket.destroy()
+      else if (failCall === '404') res.writeHead(404).end()
+      else json({ jsonrpc: '2.0', id: message.id, result: { isError: false, content: [] } })
     }
   })
   server.listen(0, '127.0.0.1')
@@ -261,9 +289,9 @@ it('sends the files of propose_drop as attachments and uploads, and refuses bad 
     'globalThis.fetch = (url, opts) => send("http://127.0.0.1:' + port + '" + new URL(url).pathname, opts)',
   ].join('\n'))
   /** One drop, and what reached the host because of it. */
-  const drop = async (args: object) => {
+  const drop = async (args: object, name = 'propose_drop') => {
     seen.length = uploads.length = calls.length = 0
-    const answer = await mac.call('propose_drop', { board: 'Studio', ...args })
+    const answer = await mac.call(name, { ...(name !== 'capture' && { board: 'Studio' }), ...args })
     return { error: answer.error?.message as string | undefined, sent: calls[0], seen: [...seen] }
   }
   try {
@@ -302,6 +330,7 @@ it('sends the files of propose_drop as attachments and uploads, and refuses bad 
       [{ videos: [clips[0], join(home, 'gone.mp4')] }, 'Cannot open this video'],
       [{ images: [notPicture], videos: [clips[0]] }, 'does not look like a supported picture'],
       [{ videos: many }, 'at most 20 videos'],
+      [{ noteFile: join(home, 'NOTES.md'), images: [a], videos: [clips[0]] }, 'Use “note” instead of “noteFile” with propose_drop.'],
     ] as const) {
       const refused = await drop(args)
       expect(refused.error, sentence).toContain(sentence)
@@ -318,9 +347,44 @@ it('sends the files of propose_drop as attachments and uploads, and refuses bad 
     expect(failed.seen.slice(0, 3)).toEqual(['upload Clip 1.mp4', 'upload Clip 2.mp4', 'refuse'])
     expect(failed.seen.slice(3).sort()).toEqual(['discard up-1', 'discard up-2'])
 
-    // A session that ends between the uploads and the call: the call is sent once more and nothing is uploaded again.
-    expire = true
-    expect((await drop({ videos: [clips[0]] })).seen).toEqual(['upload Clip 1.mp4', 'expired', 'call'])
+    // A session that ends partway through the uploads, or between them and the call, takes its uploads
+    // with it. Everything is uploaded again in the new session and the call is sent once.
+    const both = ['upload Clip 1.mp4', 'upload Clip 2.mp4']
+    const [one, two] = clips
+    for (const [ends, before, ids] of [[1, [both[0], 'expired'], ['up-2', 'up-3']], [2, [...both, 'expired'], ['up-3', 'up-4']]] as const) {
+      expireAfter = ends
+      const dropped = await drop({ images: [a], videos: [one, two, one] })
+      expect(dropped).toEqual({ error: undefined, seen: [...before, ...both, 'call'], sent: {
+        name: 'propose_drop', arguments: { board: 'Studio', images: ['mac-1'], videos: [ids[0], ids[1], ids[0]] },
+        _meta: { 'yuriful/images': [{ name: 'Study 1.png', base64: pngs[0]!.toString('base64') }] },
+      } })
+      for (const name of ['preview_proposal', 'propose_changes', 'follow_up']) {
+        const proposed = await drop({ changes: [one, two].map(file => ({ kind: 'add-video', file })) }, name)
+        expect(proposed.seen, name).toEqual([...before, ...both, 'call'])
+        expect(proposed.sent!.arguments.changes!.map(change => change.file), name).toEqual(ids)
+      }
+    }
+    expireAfter = 1
+    const captured = await drop({ video: one }, 'capture')
+    expect(captured.seen).toEqual([both[0], 'expired', both[0], 'call'])
+    expect(captured.sent!.arguments.video).toBe('up-2')
+
+    // It starts over once. When the next session ends as well, the call is refused and never sent.
+    expireAfter = 'each'
+    const ended = await drop({ videos: [one, two] })
+    expect(ended.error).toContain('Could not upload the video')
+    expect(ended.seen).toEqual([both[0], 'expired', both[0], 'expired'])
+    expect((await drop({ videos: [one] })).seen).toEqual(['expired', both[0], 'expired', both[0], 'expired'])
+    expireAfter = 0
+
+    // Any other failure may have run the call, so it is not sent again.
+    await drop({ note: 'x' })
+    for (const failure of ['drop', '404'] as const) {
+      failCall = failure
+      const unsure = await drop({ videos: [one] })
+      expect(unsure.error).toBeTruthy()
+      expect(unsure.seen).toEqual([both[0], 'call'])
+    }
   } finally {
     await mac.stop()
     server.close()

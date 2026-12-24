@@ -763,7 +763,7 @@ node "C:\path\to\yuriful\server\yuriful.mjs" "D:\Yuriful" drop "Studio" --frame 
 - `--reason` says what to look at. `--agent`, `--model` and `--run` name who sent it. The agent’s name can be up to 40 plain ASCII characters.
 - It waits in **Proposals** like any other proposal, or can apply at once on an agent board with **Allow direct edits**. If a tab is busy with that board, it waits. The usual preview checks run first. If they refuse it, the command prints why and where to find the pictures. A frame without a layout keeps its size, so images that don’t fit in it are refused. Use a frame with a layout, or leave out `--frame`.
 - `npm --prefix "C:\path\to\yuriful" run --silent yuriful -- drop …` works too. After `npm link` in the Yuriful checkout, so does `yuriful drop …`.
-- An agent can use the tool `propose_drop`. From [a Mac](#use-an-agent-on-the-mac), images can be 32 MB together and videos 100 MB each. An agent that connects over the network without the Mac client can drop only a title and note.
+- An agent can use the tool `propose_drop`. [On a Mac](#use-an-agent-on-the-mac), the Mac client attaches images and videos stored on that Mac. Images can be 32 MB together and videos 100 MB each. An agent that connects over the network without the Mac client is offered a title and note only.
 
 ### Several agents on one board
 

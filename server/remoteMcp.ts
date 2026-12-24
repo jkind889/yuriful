@@ -1,4 +1,5 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
+import { once } from 'node:events'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createRequire } from 'node:module'
 import type * as HttpSdk from '@modelcontextprotocol/sdk/server/streamableHttp.js'
@@ -12,12 +13,15 @@ import { toolSession } from './mcp.ts'
 
 const require = createRequire(import.meta.url)
 const idleMs = 30 * 60_000
+/** How long an upload waits for its call once nothing more is being uploaded, and at most. */
+const uploadIdleMs = 5 * 60_000
+const uploadMaxMs = 30 * 60_000
 
 export type RemoteMcp = ReturnType<typeof createRemoteMcp>
 
 // Only a tool call in this session can take an attachment, once. Keep the same open file through upload.
-function videoSlot() {
-  const pending = new Map<string, VideoUpload & { timer: NodeJS.Timeout }>()
+export function videoSlot() {
+  const pending = new Map<string, VideoUpload & { createdAt: number; timer?: NodeJS.Timeout }>()
   let busy = false
   let closed = false
 
@@ -28,10 +32,21 @@ function videoSlot() {
     pending.delete(id)
     return upload
   }
+  const discard = (id: string) => void take(id)?.dispose().catch(() => {})
+  /** The videos of one call arrive one after another, so each upload keeps the ones before it waiting. */
+  function keepWaiting() {
+    for (const [id, upload] of pending) {
+      clearTimeout(upload.timer)
+      const left = Math.min(uploadIdleMs, upload.createdAt + uploadMaxMs - Date.now())
+      if (left <= 0) discard(id)
+      else upload.timer = setTimeout(() => (busy ? keepWaiting() : discard(id)), left).unref()
+    }
+  }
   async function receive(req: IncomingMessage) {
     if (busy || closed || pending.size >= MAX_PROPOSAL_VIDEOS) throw new VideoRefusal('Upload unavailable.', 409)
     const { type, name } = videoHeaders(req)
     busy = true
+    keepWaiting()
     try {
       const file = join(tmpdir(), 'yuriful-' + randomUUID() + '.tmp')
       const handle = await open(file, 'wx+', 0o600)
@@ -42,14 +57,16 @@ function videoSlot() {
         for await (const chunk of checkedVideo(req.iterator({ destroyOnReturn: false }), type)) await handle.writeFile(chunk)
         if (closed) throw new VideoRefusal('Session expired.', 404)
         const id = randomUUID()
-        const timer = setTimeout(() => void take(id)?.dispose().catch(() => {}), 5 * 60_000).unref()
-        pending.set(id, { handle, type, name, dispose, timer })
+        pending.set(id, { handle, type, name, dispose, createdAt: Date.now() })
         return id
       } catch (e) {
         await dispose()
         throw e
       }
-    } finally { busy = false }
+    } finally {
+      busy = false
+      keepWaiting()
+    }
   }
   return { receive, take, close() { closed = true; return Promise.all([...pending.keys()].map(id => take(id)!.dispose())) } }
 }
@@ -104,6 +121,8 @@ export function createRemoteMcp(folder: string, digest: string) {
       if (!session || !session.transport.sessionId) {
         // Only this pre-dispatch refusal is safe for the Mac to retry, even on writes.
         res.setHeader('X-Yuriful-Session', 'expired')
+        // An answer given while a video is still arriving can be lost with the connection.
+        if (uploading && !req.destroyed) await once(req.resume(), 'end').catch(() => {})
         return refuse(404)
       }
       session.timer.refresh()

@@ -97,6 +97,8 @@ export interface CallContext {
   takeVideo?: TakeVideo
   videoUploads?: ReadonlyMap<string, VideoUpload>
   uploads?: ReadonlyMap<string, MacImage>
+  /** Reads the call's attached pictures into `uploads`. What it throws, `callTool` throws once the call's videos are disposed of. */
+  readUploads?: () => ReadonlyMap<string, MacImage>
   agent?: string
   /** The id of the agent's session, which every proposal it makes carries; each call is a run of its own when absent. */
   run?: string
@@ -692,7 +694,7 @@ function toolNames(): string {
 const wrapped = (text: string, isError: boolean, image?: ToolResult['image']): ToolResult => ({ text: `${CONTENT_NOTICE}\n\n${text}`, isError, ...(image && { image }) })
 
 /** The arguments a tool takes, each of its kind (a required string not empty); or the sentence that refuses the call. */
-function argumentsOf(spec: ToolSpec, args: unknown): Given | string {
+function argumentsOf(spec: ToolSpec, args: unknown, remote = false): Given | string {
   const record: Record<string, unknown> = typeof args === 'object' && args !== null && !Array.isArray(args) ? (args as Record<string, unknown>) : {}
   const given: Given = {}
   const optional = new Set(spec.optional ?? [])
@@ -700,7 +702,9 @@ function argumentsOf(spec: ToolSpec, args: unknown): Given | string {
     const value = record[a]
     const arg = ARGUMENTS[a]
     const kind = arg.type
-    const what = spec.words?.[a]?.what ?? arg.what
+    const described = spec.words?.[a]?.what ?? arg.what
+    // A remote caller's files are not on this computer.
+    const what = remote ? described.replace(' on this computer', '') : described
     if (value === undefined || value === null) {
       if (optional.has(a)) continue
       return `${spec.name} needs “${a}”: ${what}.`
@@ -726,9 +730,10 @@ function argumentsOf(spec: ToolSpec, args: unknown): Given | string {
 /** The videos a call names, by the upload ids a Mac puts in place of its paths. */
 function videosNamed(name: string, args: unknown): string[] {
   if (typeof args !== 'object' || args === null) return []
-  const { changes, videos } = args as { changes?: unknown; videos?: unknown }
+  const { changes, video, videos } = args as { changes?: unknown; video?: unknown; videos?: unknown }
   const named: unknown[] =
     name === 'propose_drop' ? (Array.isArray(videos) ? videos : [])
+    : name === 'capture' ? [video]
     : ['preview_proposal', 'propose_changes', 'follow_up'].includes(name) && Array.isArray(changes) ? changes.map((c) => (c?.kind === 'add-video' ? c.file : undefined))
     : []
   return [...new Set(named.filter((file) => typeof file === 'string'))]
@@ -738,30 +743,30 @@ function videosNamed(name: string, args: unknown): string[] {
  * Calls one tool on the folder: the text the command of the same purpose prints, after the line of
  * R26, or the command's refusal after that line with `isError` true. Reads the folder as it is now
  * (R30), writes nothing (R28) but what the write tools ask the running Yuriful
- * to keep, keeps nothing, and never throws. `context.agent` names the caller to the open tabs when a live tool is
+ * to keep, keeps nothing, and throws only what `context.readUploads` does. `context.agent` names the caller to the open tabs when a live tool is
  * called, and as the author of a proposal; `context.run` is the run a proposal belongs to (A33).
  */
 export async function callTool(folder: string, name: string, args?: unknown, context: CallContext = {}): Promise<ToolResult> {
-  const named = context.remote && context.takeVideo ? videosNamed(name, args) : []
-  if (named.length > 0) {
-    const videoUploads = new Map<string, VideoUpload>()
-    try {
-      for (const file of named) {
-        const upload = context.takeVideo!(file)
-        if (upload) videoUploads.set(file, upload)
-      }
-      return await dispatchTool(folder, name, args, { ...context, videoUploads })
-    } finally {
-      await Promise.all([...videoUploads.values()].map(video => video.dispose().catch(() => {})))
+  const { takeVideo, readUploads } = context
+  const videoUploads = new Map<string, VideoUpload>()
+  try {
+    // Claimed before anything can refuse the call, so that each upload is spent by it either way.
+    if (context.remote && takeVideo) for (const file of videosNamed(name, args)) {
+      const upload = takeVideo(file)
+      if (upload) videoUploads.set(file, upload)
     }
+    return await dispatchTool(folder, name, args, { ...context, ...(readUploads && { uploads: readUploads() }), ...(takeVideo && { videoUploads }) })
+  } finally {
+    await Promise.all([...videoUploads.values()].map(video => video.dispose().catch(() => {})))
   }
-  return dispatchTool(folder, name, args, context)
 }
 
 async function dispatchTool(folder: string, name: string, args: unknown, context: CallContext): Promise<ToolResult> {
   const spec = SPECS.find((s) => s.name === name)
   if (!spec) return wrapped(`Yuriful has no tool named “${name}”; its tools are ${toolNames()}.`, true)
-  const given = argumentsOf(spec, args)
+  // Dropping it silently would send an update without its note.
+  if (name === 'propose_drop' && (args as { noteFile?: unknown } | null | undefined)?.noteFile !== undefined) return wrapped('propose_drop takes “note”, not “noteFile”.', true)
+  const given = argumentsOf(spec, args, context.remote)
   if (typeof given === 'string') {
     if (context.remote && !context.uploads?.size && name === 'capture') return wrapped('Remote capture needs one nonempty string, either “text” or “url”.', true)
     return wrapped(given, true)

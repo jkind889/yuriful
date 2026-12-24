@@ -2,11 +2,13 @@ import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import fs from 'node:fs'
 import type { AddressInfo } from 'node:net'
+import type { IncomingMessage } from 'node:http'
 import path from 'node:path'
+import { PassThrough } from 'node:stream'
 import { expect, it, vi } from 'vitest'
 import { findImageFile } from '../src/model/vaultNames.ts'
 import { macEditor } from './macEditor.ts'
-import { createRemoteMcp } from './remoteMcp.ts'
+import { createRemoteMcp, videoSlot } from './remoteMcp.ts'
 import { makePng, proposalsDirOf, readStoredProposals, sendHttp, startProposalServer } from './proposals.testkit.ts'
 import { mp4, videoBoard, webm } from './video.testkit.ts'
 import { TOOLS } from './readingTools.ts'
@@ -113,6 +115,65 @@ it('requires both the Mac and agent credential for the whole session and refuses
   }
 })
 
+it('keeps the uploads of a batch while more arrive, for five idle minutes and never past half an hour', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  const minutes = (n: number) => vi.advanceTimersByTime(n * 60_000)
+  const slot = videoSlot()
+  /** An upload that has begun; `end` sends its last bytes and gives its id. */
+  const begin = () => {
+    const body = new PassThrough()
+    const id = slot.receive(Object.assign(body, { headers: { 'content-type': 'video/mp4' } }) as unknown as IncomingMessage)
+    return { end: () => { body.end(mp4); return id } }
+  }
+  const upload = () => begin().end()
+  const taken = async (id: string) => {
+    const video = slot.take(id)
+    await video?.dispose()
+    return video !== undefined
+  }
+  try {
+    // Alone, an upload waits five minutes.
+    const [kept, lost] = [await upload(), await upload()]
+    minutes(4.9)
+    expect(await taken(kept)).toBe(true)
+    minutes(0.2)
+    expect(await taken(lost)).toBe(false)
+
+    // Each upload keeps the ones before it, when it starts and when it ends, also when it takes long itself.
+    const first = await upload()
+    minutes(4)
+    const second = begin()
+    minutes(4)
+    const secondId = await second.end()
+    minutes(4)
+    const slow = begin()
+    minutes(7)
+    const slowId = await slow.end()
+    minutes(4.9)
+    for (const id of [first, secondId, slowId]) expect(await taken(id)).toBe(true)
+
+    // A refused upload keeps nothing waiting.
+    const waiting = await upload()
+    minutes(4)
+    await expect(slot.receive({ headers: { 'content-type': 'text/plain' } } as IncomingMessage)).rejects.toThrow('MP4 or WebM')
+    minutes(1.1)
+    expect(await taken(waiting)).toBe(false)
+
+    // Half an hour after it arrived an upload ends, also while others arrive.
+    const [inTime, tooLate] = [await upload(), await upload()]
+    for (let i = 0; i < 7; i++) { minutes(4); await upload() }
+    const active = begin()
+    minutes(1.9)
+    expect(await taken(inTime)).toBe(true)
+    minutes(0.2)
+    expect(await taken(tooLate)).toBe(false)
+    expect(await taken(await active.end())).toBe(true)
+  } finally {
+    await slot.close()
+    vi.useRealTimers()
+  }
+})
+
 it('takes a drop with what a Mac attached, and words alone from any other client', async () => {
   const token = randomBytes(32).toString('hex')
   const vault = await startProposalServer({ previewGate: true })
@@ -206,6 +267,45 @@ it('takes a drop with what a Mac attached, and words alone from any other client
     const spent = await upload()
     expect((await drop({ videos: [spent], frame: 'Nowhere' })).json?.result).toMatchObject({ isError: true })
     expect((await drop({ videos: [spent] })).text).toContain('require a video attached')
+    expect(stored()).toHaveLength(2)
+
+    // A picture the host cannot read refuses the call before any tool runs. Its uploads are spent all the same.
+    const corrupt = [{ name: 'Broken.png', base64: Buffer.concat([makePng(4, 4).subarray(0, 8), Buffer.alloc(40, 1)]).toString('base64') }]
+    const fill = async () => { const ids: string[] = []; for (let i = 0; i < 20; i++) ids.push(await upload()); return ids }
+    const call = (name: string, args: object, images?: readonly object[]) => rpc('tools/call', { name, arguments: args, ...(images && { _meta: { 'yuriful/images': images } }) })
+    const board = vault.boardFile
+    let ids = await fill()
+    expect(ids.every(id => typeof id === 'string')).toBe(true)
+    expect(await upload()).toBeUndefined()
+    for (const [name, argsOf] of [
+      ['propose_drop', (files: string[]) => ({ board, images: ['mac-1'], videos: files })],
+      ...['preview_proposal', 'propose_changes', 'follow_up'].map((tool) => [tool, (files: string[]) => ({ board, reason: 'x', changes: files.map(file => ({ kind: 'add-video', file })) })] as const),
+    ] as const) {
+      const broken = await call(name, argsOf(ids), corrupt)
+      expect(broken.json?.error, name).toMatchObject({ message: expect.stringContaining('could not read the uploaded picture') })
+      const spentIds = ids
+      ids = await fill()
+      expect(ids.every(id => typeof id === 'string'), name).toBe(true)
+      expect((await drop({ videos: [spentIds[0]!] })).text).toContain('require a video attached')
+    }
+    expect((await call('capture', { video: ids[0] }, corrupt)).json?.error).toBeTruthy()
+    expect((await call('capture', { video: ids[0] })).text).toContain('Remote capture requires a video')
+    expect((await call('capture', { video: ids[1], text: 'Both' })).text).toContain('Remote capture needs')
+    expect((await call('capture', { video: ids[1] })).text).toContain('Remote capture requires a video')
+
+    // Refused in words that fit a caller on another computer, and with its uploads spent.
+    expect((await drop({ note: 'x', noteFile: '/Users/me/NOTES.md', videos: [ids[2]] })).text).toContain('propose_drop takes “note”, not “noteFile”.')
+    expect((await drop({ videos: [ids[2]] })).text).toContain('require a video attached')
+    for (const [args, sentence] of [
+      [{ images: 4 }, '“images” of propose_drop must be a list of paths to images.'],
+      [{ images: [4] }, '“images” of propose_drop must be a list of paths to images.'],
+      [{ videos: 'clip.mp4' }, '“videos” of propose_drop must be a list of paths to MP4 or WebM videos.'],
+    ] as const) {
+      const refused = await drop(args)
+      expect(refused.json?.result).toMatchObject({ isError: true })
+      expect(refused.text).toContain(sentence)
+      expect(refused.text).not.toContain('on this computer')
+    }
     expect(stored()).toHaveLength(2)
   } finally {
     vi.restoreAllMocks()
