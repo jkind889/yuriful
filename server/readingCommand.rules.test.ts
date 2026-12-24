@@ -849,7 +849,7 @@ describe('L11: live and picture', () => {
       [[dir, 'similar'], 'similar needs a board: its file or its title.\n'],
       [[dir, 'similar', 'Blonde review'], 'similar needs a picture of the board: its id or label code.\n'],
       [[dir, 'similar', 'Blonde review', 'K4', 'K5'], 'similar takes a board and one picture. Put a name that holds spaces in quotes.\n'],
-      [[dir, 'paint'], 'paint is not a command. The commands are boards, outline, read, find, live, picture, propose, proposals, follow-up, create-board, rename-board, requests, claim, answer, ask, replies, undescribed, claim-images, describe-image, similar, stash, capture, sort-stash, propose-capture and mcp.\n'],
+      [[dir, 'paint'], 'paint is not a command. The commands are boards, outline, read, find, live, picture, propose, proposals, follow-up, drop, create-board, rename-board, requests, claim, answer, ask, replies, undescribed, claim-images, describe-image, similar, stash, capture, sort-stash, propose-capture and mcp.\n'],
     ]
     for (const [argv, err] of cases) expect(await runInProcess(run, argv), argv.join(' ')).toEqual({ code: 1, out: '', err })
   })

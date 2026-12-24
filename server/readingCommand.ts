@@ -7,6 +7,9 @@
  *   npm run --silent yuriful -- <folder> boards | outline <board> | read <board> [<frame or item>] | find <words…>
  *                                        | live | picture <target> [--board <board>] [--no-labels] [--width <n>] [--out <file>]
  *                                        | propose <board> --reason <line> --file <changes.json> | proposals [<board>] [--all]
+ *                                        | drop <board> [--frame <frame>] [--image <file>...] [--video <file>...]
+ *                                               [--note <text> | --note-file <file>] [--title <heading>] [--reason <line>]
+ *                                               [--agent <name>] [--model <model>] [--run <id>]
  *                                        | create-board --file <board.json>
  *                                        | rename-board <board> --title <title>
  *                                        | requests [<board>] | claim <board> <id> | answer <board> <id> --file <answer.json>
@@ -30,6 +33,9 @@
  * `propose` and `proposals` go through `agentProposals.ts`, as the tools `propose_changes` and
  * `list_proposals` do (Slice 7, A31): `propose` asks the Yuriful running on the folder to keep a
  * proposal, by "Command line", each call a run of its own (A33); `proposals` reads the folder.
+ * `drop` goes through `agentDrop.ts`, as the tool `propose_drop` does: it previews and proposes files and
+ * a note in one call. It is made to be run from another project, so its folder can come from
+ * YURIFUL_VAULT, and its paths start from the caller's folder (`Io.cwd`).
  * `create-board` goes through `agentBoards.ts`, as the tool `create_board` does (Slice 9): it asks the
  * Yuriful running on the folder to make a new board, by "Command line", from the title, request and
  * outline its JSON file holds.
@@ -52,6 +58,8 @@ import path from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 import { PICTURE_WIDTH } from '../src/persistence/vaultApi.ts'
 import { createAgentBoard, renameAgentBoard } from './agentBoards.ts'
+import { proposeDrop } from './agentDrop.ts'
+import type { DropInput } from './agentDrop.ts'
 import { listProposals, proposeChanges } from './agentProposals.ts'
 import { pinPictures } from './pinPictures.ts'
 import { agentImages } from './agentImages.ts'
@@ -95,6 +103,15 @@ export const USAGE = [
   '      --reason <line>             one line saying why, at most 200 characters',
   '      --file <changes.json>       a JSON file holding the list of changes, as the propose_changes tool takes them',
   '  follow-up <board>               same options as propose. Applies eligible changes and proposes the rest',
+  '  drop <board>                    preview and propose images, videos and a note in one go. Needs Yuriful running',
+  '      --image <file…>             images to add, in order. Paths start from the folder you run this in',
+  '      --video <file…>             MP4 or WebM videos to add, after the images',
+  '      --note <text>               Markdown for a note card placed first, or --note-file <file>',
+  '      --title <heading>           a heading for that card',
+  '      --frame <frame>             the frame to add to: its name, label code or id',
+  '      --reason <line>             what to look at, at most 200 characters',
+  '      --agent, --model, --run     the name, model and run id shown with the proposal',
+  '                                  Set YURIFUL_VAULT to your folder to start with drop and leave out <folder>',
   '  proposals [<board>]             the proposals waiting on a board, or on every board, with each change\'s state',
   '      --all                       decided ones too',
   '  rename-board <board> --title <title>  rename a board and its file. Up to 120 characters. Needs Yuriful running',
@@ -146,9 +163,11 @@ export interface Io {
   input?: Readable
   /** Where `mcp` writes the protocol to; standard output when not given. */
   output?: Writable
+  /** What the relative paths of `drop` start from; the process's own folder when not given. */
+  cwd?: string
 }
 
-const COMMANDS = ['boards', 'outline', 'read', 'find', 'live', 'picture', 'propose', 'proposals', 'follow-up', 'create-board', 'rename-board', 'requests', 'claim', 'answer', 'ask', 'replies', 'undescribed', 'claim-images', 'describe-image', 'similar', 'stash', 'capture', 'sort-stash', 'propose-capture', 'mcp'] as const
+const COMMANDS = ['boards', 'outline', 'read', 'find', 'live', 'picture', 'propose', 'proposals', 'follow-up', 'drop', 'create-board', 'rename-board', 'requests', 'claim', 'answer', 'ask', 'replies', 'undescribed', 'claim-images', 'describe-image', 'similar', 'stash', 'capture', 'sort-stash', 'propose-capture', 'mcp'] as const
 
 type Asked =
   | Reading
@@ -158,6 +177,7 @@ type Asked =
   | { command: 'propose'; board: string; reason: string; file: string }
   | { command: 'follow-up'; board: string; reason: string; file: string }
   | { command: 'proposals'; board?: string; all: boolean }
+  | { command: 'drop'; input: DropInput; agent?: string; run?: string }
   | { command: 'create-board'; file: string }
   | { command: 'rename-board'; board: string; title: string }
   | RequestAsked
@@ -237,6 +257,44 @@ function proposeOf(args: readonly string[], command: 'propose' | 'follow-up'): A
   if (reason === undefined) throw new Refusal(`${command} needs --reason: one line saying why.`)
   if (file === undefined || file === '') throw new Refusal(`${command} needs --file: a JSON file holding the list of changes.`)
   return { command, board, reason, file }
+}
+
+const DROP_ONCE = ['--frame', '--note', '--note-file', '--title', '--reason', '--agent', '--model', '--run']
+const DROP_FILES = ['--image', '--video']
+
+/** The words after `drop`: its board and options. `--image` and `--video` take every file up to the next option, and can be given again. */
+function dropOf(args: readonly string[]): Asked {
+  let board: string | undefined
+  const once = new Map<string, string>()
+  const files: Record<string, string[]> = { '--image': [], '--video': [] }
+  const isOption = (arg: string) => DROP_ONCE.includes(arg) || DROP_FILES.includes(arg)
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!
+    if (DROP_ONCE.includes(arg)) {
+      const value = args[++i]
+      // Only a note may be blank: beside images it is no note. `agentDrop.ts` refuses one with nothing else.
+      if (value === undefined || isOption(value) || (value.trim() === '' && arg !== '--note')) throw new Refusal(`${arg} needs a value.`)
+      if (once.has(arg)) throw new Refusal(`drop takes ${arg} once.`)
+      once.set(arg, value)
+    } else if (DROP_FILES.includes(arg)) {
+      const from = i + 1
+      while (i + 1 < args.length && !args[i + 1]!.startsWith('--')) files[arg]!.push(args[++i]!)
+      if (i + 1 === from || args.slice(from, i + 1).some((file) => file.trim() === '')) throw new Refusal(`${arg} needs a value.`)
+    } else if (arg.startsWith('--')) throw new Refusal(`${arg} is not an option of drop.`)
+    else if (board === undefined) board = arg
+    else throw new Refusal('drop takes one board. Put a name that holds spaces in quotes.')
+  }
+  if (board === undefined || board.trim() === '') throw new Refusal('drop needs a board right after it: its file or its title.')
+  if (once.has('--note') && once.has('--note-file')) throw new Refusal('Give either --note or --note-file.')
+  const given = (key: string, option: string) => (once.has(option) ? { [key]: once.get(option)! } : {})
+  return {
+    command: 'drop',
+    input: {
+      board, images: files['--image']!, videos: files['--video']!,
+      ...given('frame', '--frame'), ...given('title', '--title'), ...given('note', '--note'), ...given('noteFile', '--note-file'), ...given('reason', '--reason'), ...given('model', '--model'),
+    },
+    ...given('agent', '--agent'), ...given('run', '--run'),
+  }
 }
 
 /** The words after `proposals`: a board, or none for every board, and `--all`. */
@@ -493,7 +551,7 @@ function changesIn(file: string): unknown[] {
 function parse(rest: readonly string[]): Asked {
   const [command, ...args] = rest
   if (!(COMMANDS as readonly string[]).includes(command!)) {
-    throw new Refusal(`${command!.startsWith('-') ? `${command} is not an option` : `${command} is not a command`}. The commands are boards, outline, read, find, live, picture, propose, proposals, follow-up, create-board, rename-board, requests, claim, answer, ask, replies, undescribed, claim-images, describe-image, similar, stash, capture, sort-stash, propose-capture and mcp.`)
+    throw new Refusal(`${command!.startsWith('-') ? `${command} is not an option` : `${command} is not a command`}. The commands are boards, outline, read, find, live, picture, propose, proposals, follow-up, drop, create-board, rename-board, requests, claim, answer, ask, replies, undescribed, claim-images, describe-image, similar, stash, capture, sort-stash, propose-capture and mcp.`)
   }
   const c = command as (typeof COMMANDS)[number]
   if ((c === 'boards' || c === 'mcp' || c === 'live') && args.length > 0) throw new Refusal(`${c} takes nothing after it.`)
@@ -513,6 +571,8 @@ function parse(rest: readonly string[]): Asked {
       return proposeOf(args, c)
     case 'proposals':
       return proposalsOf(args)
+    case 'drop':
+      return dropOf(args)
     case 'create-board':
       return createBoardOf(args)
     case 'rename-board': {
@@ -562,12 +622,20 @@ export async function run(argv: readonly string[], io: Io): Promise<number> {
     io.out(USAGE)
     return 0
   }
-  const [given, ...rest] = argv
+  let given = argv[0]!
+  let rest = argv.slice(1)
+  const cwd = io.cwd ?? process.cwd()
   let asked: Asked
   let folder = given!
   try {
-    if (given!.startsWith('-')) throw new Refusal(`${given} is not an option. Give the folder first.`)
+    // A command in second place always has the folder before it, also a folder named “drop”.
+    if (given === 'drop' && !(COMMANDS as readonly string[]).includes(rest[0]!)) {
+      given = process.env.YURIFUL_VAULT?.trim() ?? ''
+      if (given === '') throw new Refusal('Set YURIFUL_VAULT or give the folder before drop.')
+      rest = [...argv]
+    } else if (given.startsWith('-')) throw new Refusal(`${given} is not an option. Give the folder first.`)
     asked = parse(rest)
+    if (asked.command === 'drop') folder = path.resolve(cwd, given!)
     // The agent tools are given the folder once, as a full path, and refuse here before a word of the protocol.
     if (asked.command === 'mcp') folder = checkFolder(given!)
   } catch (e) {
@@ -605,7 +673,7 @@ export async function run(argv: readonly string[], io: Io): Promise<number> {
     return 0
   }
 
-  if (asked.command === 'propose' || asked.command === 'follow-up' || asked.command === 'proposals' || asked.command === 'create-board' || asked.command === 'rename-board' || isRequest(asked) || isImage(asked) || isStash(asked)) {
+  if (asked.command === 'propose' || asked.command === 'follow-up' || asked.command === 'proposals' || asked.command === 'drop' || asked.command === 'create-board' || asked.command === 'rename-board' || isRequest(asked) || isImage(asked) || isStash(asked)) {
     let result
     try {
       result = isStash(asked)
@@ -614,6 +682,8 @@ export async function run(argv: readonly string[], io: Io): Promise<number> {
         ? await agentImages(given!, imageInput(asked), { agent: 'Command line' })
         : isRequest(asked)
         ? await agentRequest(given!, requestInput(asked), { agent: 'Command line' })
+        : asked.command === 'drop'
+        ? await proposeDrop(folder, { ...asked.input, cwd }, { agent: asked.agent ?? 'Command line', ...(asked.run !== undefined && { run: asked.run }) })
         : asked.command === 'proposals'
         ? await listProposals(given!, { ...(asked.board !== undefined && { board: asked.board }), state: asked.all ? 'all' : 'pending' })
         : asked.command === 'rename-board'
@@ -627,6 +697,14 @@ export async function run(argv: readonly string[], io: Io): Promise<number> {
     }
     if (!result.ok) {
       io.err(`${result.sentence}\n`)
+      if (asked.command === 'drop' && result.stills) {
+        try {
+          const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yuriful-drop-'))
+          for (const [i, still] of result.stills.entries()) io.err(`${still.label}: ${writePicture(still, path.join(dir, `${i + 1}.png`))}`)
+        } catch {
+          io.err('Could not write the preview to the temporary folder.\n')
+        }
+      }
       return 1
     }
     io.out(result.text)

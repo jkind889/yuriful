@@ -54,7 +54,10 @@ it('requires both the Mac and agent credential for the whole session and refuses
     expect((await rpc('tools/list', {}, { authorization: 'Bearer ' + vault.vault.token })).status).toBe(401)
     expect((await rpc('tools/list', {}, { 'x-forwarded-for': '100.64.1.3' })).status).toBe(403)
     const tools = await rpc('tools/list')
-    expect(tools.json?.result).toMatchObject({ tools: TOOLS.map(({ name }) => ({ name })) })
+    const remote = TOOLS.map(({ name }) => ({ name })).filter(({ name }) => name !== 'propose_drop')
+    expect(remote).toHaveLength(TOOLS.length - 1)
+    expect(tools.json?.result).toMatchObject({ tools: remote })
+    expect((await rpc('tools/list', { _meta: { 'yuriful/mac': true } })).json?.result).toMatchObject({ tools: remote })
     expect(tools.text).not.toMatch(/add-image|file on this computer|text, url, image or video/)
     expect(JSON.stringify(TOOLS)).toContain('add-image')
     const call = (name: string, args = {}) => rpc('tools/call', { name, arguments: args })
@@ -83,6 +86,14 @@ it('requires both the Mac and agent credential for the whole session and refuses
     expect((await call('list_boards')).text).toContain(board)
     const request = { board, reason: 'A study', changes: [{ kind: 'add-image', file: 'local.png' }] }
     for (const name of ['preview_proposal', 'propose_changes', 'follow_up']) expect((await call(name, request)).text).toContain('Remote proposals')
+    // A client can still name a tool it was never offered.
+    for (const args of [{ board, images: ['local.png'] }, { board, note: 'Hi' }, {}]) {
+      const drop = await call('propose_drop', args)
+      expect(drop.json?.result).toMatchObject({ isError: true })
+      expect(drop.text).toContain('propose_drop is only available locally on the host computer.')
+    }
+    expect((await call('list_proposals', { board })).text).toContain('No proposal is waiting')
+    expect((await call('no_such_tool')).text).not.toContain('propose_drop')
     expect((await call('capture', { image: 'local.png' })).text).toContain('Remote capture')
     expect((await call('capture')).text).toContain('either “text” or “url”')
     expect((await call('preview_board', { outline: '## One\n![pic](local.png)' })).text).toContain('Remote outlines')

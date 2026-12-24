@@ -184,7 +184,7 @@ function expectOneRefusalSentence(
 // ---- 1. R40, R26: Tool list, descriptions, schemas and fixed notices -----------------------
 
 /** The tools that are not read-only (B11, Slice 9, Slice 10). */
-const WRITE_TOOLS: readonly string[] = ['propose_changes', 'follow_up', 'create_board', 'rename_board', 'claim_request', 'answer_request', 'ask_question', 'claim_images', 'describe_image', 'list_stash', 'capture', 'sort_stash', 'propose_capture']
+const WRITE_TOOLS: readonly string[] = ['propose_changes', 'follow_up', 'propose_drop', 'create_board', 'rename_board', 'claim_request', 'answer_request', 'ask_question', 'claim_images', 'describe_image', 'list_stash', 'capture', 'sort_stash', 'propose_capture']
 
 describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
   it('R26: CONTENT_NOTICE and CONTENT_IN_DESCRIPTION match the plan’s fixed sentences', () => {
@@ -205,6 +205,7 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
       propose_changes: ['board', 'reason', 'changes'],
       list_proposals: [],
       follow_up: ['board', 'reason', 'changes'],
+      propose_drop: ['board'],
       get_board_design_guide: [],
       list_fonts: [],
       preview_board: ['outline'],
@@ -229,6 +230,7 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
     const optionalSpecs: Readonly<Record<string, Readonly<Record<string, string>>>> = {
       preview_proposal: { changes: 'array', supersedes: 'array', request: 'string' },
       propose_changes: { supersedes: 'array', request: 'string', model: 'string' },
+      propose_drop: { frame: 'string', images: 'array', videos: 'array', title: 'string', note: 'string', reason: 'string', model: 'string', run: 'string' },
       preview_board: { style: 'object' },
       create_board: { style: 'object' },
       read_picture: { board: 'string', labels: 'boolean', width: 'integer' },
@@ -301,6 +303,11 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
       if (tool.name === 'read_picture') expect(props.width).toMatchObject({ minimum: 256, maximum: 2048 })
       if (tool.name === 'claim_images') expect(props.limit).toMatchObject({ minimum: 1, maximum: 10 })
       if (tool.name === 'answer_request') expect(props.arrangements).toMatchObject({ items: { type: 'string' } })
+      if (tool.name === 'propose_drop') {
+        for (const field of ['images', 'videos']) expect(props[field]).toMatchObject({ items: { type: 'string' } })
+        expect(props.title).toMatchObject({ description: expect.stringContaining('heading of the note card') })
+        expect(props.reason).toMatchObject({ description: expect.stringContaining('when not given') })
+      }
       if (tool.name === 'ask_question') {
         expect(props.items).toMatchObject({ items: { type: 'string' } })
         expect(props.choices).toMatchObject({ items: { type: 'string' } })
@@ -322,7 +329,7 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
 
 describe('Hints: each tool declares write and web access', () => {
   it('marks draft previews as read-only with web access and the guide as read-only and local', () => {
-    expect(TOOLS).toHaveLength(29)
+    expect(TOOLS).toHaveLength(30)
     for (const tool of TOOLS) {
       // B11: propose_changes is not read-only; it still reaches nothing outside the folder. Slice 9:
       // create_board is not read-only either, and may fetch a picture from a web address.

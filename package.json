@@ -3,6 +3,9 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "bin": {
+    "yuriful": "./server/yuriful.mjs"
+  },
   "scripts": {
     "dev": "vite",
     "model:install": "node server/model.mjs install",

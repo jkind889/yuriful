@@ -54,6 +54,17 @@ export interface Proposer {
   videoUploads?: ReadonlyMap<string, VideoUpload>
 }
 
+/** A refusal of the server's, with the error it named. */
+class ServerRefusal extends Refusal {
+  readonly code?: string
+  constructor(message: string, error: unknown) {
+    super(message)
+    if (typeof error === 'string') this.code = error
+  }
+}
+
+const codeOf = (e: unknown) => (e instanceof ServerRefusal && e.code !== undefined ? { code: e.code } : {})
+
 const notRunning = (folder: string) => new Refusal(`Yuriful is not running on ${path.basename(folder)}. Start it to propose changes.`)
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -230,15 +241,16 @@ function proposedText(proposal: Proposal, board: { file: string; doc: BoardDoc }
 /** Avoid uploading large pictures for an already stale draft. The final POST checks again under the board lock. */
 export async function checkBeforeUpload(running: { port: number; token: string }, agent: string | undefined, fingerprint: string, board?: string) {
   const answer = await ask(running, 'POST', '/api/preview/check', JSON.stringify({ fingerprint, board }), 'application/json', agent)
-  if (!answer?.json.ok) throw new Refusal(String(answer?.json.detail ?? 'Yuriful could not check the preview.'))
+  if (!answer?.json.ok) throw new ServerRefusal(String(answer?.json.detail ?? 'Yuriful could not check the preview.'), answer?.json.error)
 }
 
-export function formatChecks(refusals: unknown, warnings: unknown, proposal: boolean): string {
+/** What a preview's checks found; `revise` closes the list when they refused something. */
+export function formatChecks(refusals: unknown, warnings: unknown, revise: string): string {
   const lines: string[] = []
   const refused = Array.isArray(refusals) && refusals.length > 0
   if (refused) lines.push('Refused:', ...refusals.map(r => `- ${r}`))
   if (Array.isArray(warnings) && warnings.length) lines.push('Warned:', ...warnings.map(w => `- ${w}`))
-  if (refused) lines.push(proposal ? 'Revise the changes and preview them again.' : 'Revise the board and preview it again.')
+  if (refused) lines.push(revise)
   return lines.join('\n')
 }
 
@@ -270,7 +282,7 @@ export async function previewProposal(folder: string, given: { board: string; ch
       throw e
     }
     const result = reply?.json
-    if (!result?.ok && result?.error !== 'check-failed') throw new Refusal(Array.isArray(result?.refusals) ? result.refusals.join('\n') : String(result?.detail ?? 'Yuriful could not preview this proposal.'))
+    if (!result?.ok && result?.error !== 'check-failed') throw new ServerRefusal(Array.isArray(result?.refusals) ? result.refusals.join('\n') : String(result?.detail ?? 'Yuriful could not preview this proposal.'), result?.error)
     const picture = (value: unknown) => {
       const image = value as PreviewImageResult
       if (image?.mimeType !== 'image/png' || typeof image.dataBase64 !== 'string') throw new Refusal('Yuriful could not draw this preview.')
@@ -280,14 +292,16 @@ export async function previewProposal(folder: string, given: { board: string; ch
     if (result.mode === 'look') return { ok: true, text: `Saved board ${board.file}. Preview your changes with preview_proposal.`, image: overview }
     const stills = [{ label: 'Overview', ...overview }]
     if (result.close) stills.push({ label: 'Close view', ...picture(result.close) })
-    const checks = formatChecks(result.refusals, result.warnings, true)
-    if (result.error === 'check-failed') return { ok: false, sentence: checks, stills }
+    const strings = (list: unknown) => (Array.isArray(list) ? list.map(String) : [])
+    const found = { refusals: strings(result.refusals), warnings: strings(result.warnings) }
+    const checks = formatChecks(found.refusals, found.warnings, 'Revise the changes and preview them again.')
+    if (result.error === 'check-failed') return { ok: false, sentence: checks, stills, checks: found }
     if (!result.close) throw new Refusal('Yuriful could not draw the close view.')
     const kept = typeof result.waiting !== 'number' ? '' : ` They are placed clear of what ${result.waiting === 1 ? '1 other waiting proposal' : `${result.waiting} other waiting proposals`} would add, which the pictures leave out.`
     const text = `Review the numbered changes.${kept} Submit them once within 30 minutes, before the board changes.`
-    return { ok: true, text: checks ? text + '\n' + checks : text, stills }
+    return { ok: true, text: checks ? text + '\n' + checks : text, stills, checks: found }
   } catch (e) {
-    return { ok: false, sentence: e instanceof Error ? e.message : 'Yuriful could not preview this proposal.' }
+    return { ok: false, sentence: e instanceof Error ? e.message : 'Yuriful could not preview this proposal.', ...codeOf(e) }
   }
 }
 
@@ -358,7 +372,7 @@ async function propose(folder: string, given: Proposed, who: Proposer, followUp:
     }
     if (json.ok) return proposedText(json.proposal, board)
     if (json.error === 'invalid-draft') throw new Refusal(json.refusals.join('\n'))
-    throw new Refusal('detail' in json && typeof json.detail === 'string' ? json.detail : `Yuriful could not take the proposal: it answered ${answer.status}.`)
+    throw new ServerRefusal('detail' in json && typeof json.detail === 'string' ? json.detail : `Yuriful could not take the proposal: it answered ${answer.status}.`, json.error)
   } catch (e) {
     if (uploadedIds.length) {
       await ask(running, 'POST', '/api/proposals/abort-uploads', JSON.stringify({ ids: uploadedIds }), 'application/json', who.agent).catch(() => null)
@@ -375,7 +389,7 @@ export async function proposeChanges(folder: string, given: Proposed, who: Propo
   try {
     return { ok: true, text: await propose(folder, given, who, followUp) }
   } catch (e) {
-    return { ok: false, sentence: e instanceof Refusal ? e.message : `Yuriful could not take the proposal: ${e instanceof Error ? e.message : String(e)}` }
+    return { ok: false, sentence: e instanceof Refusal ? e.message : `Yuriful could not take the proposal: ${e instanceof Error ? e.message : String(e)}`, ...codeOf(e) }
   }
 }
 
