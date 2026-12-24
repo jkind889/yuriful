@@ -516,6 +516,8 @@ export interface ProposalDraftRequest {
   request?: string
   model?: string
   run?: string
+  /** Names the preview pass kept for this submission alone. Never stored. */
+  passId?: string
   images?: Record<string, DraftImage>
   videos?: Record<string, DraftVideo>
 }

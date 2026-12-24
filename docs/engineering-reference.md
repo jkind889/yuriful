@@ -48,6 +48,15 @@ Read the project map before working in unfamiliar code, the lifecycle checklist 
 - A tab's Accept commits first and sends its outcome after. `PendingProposals.goneBeforeAccept` narrows the gap, and `Editor.settleRefusedAccepts` closes it when the server answers `superseded` or somebody else decided. An own Accept whose answer was lost is told apart by the ids it `made`.
 - Leases on descriptions (`server/imageLeases.ts`) are in memory, keyed by agent and session. A command-line call has no session and is matched by name.
 
+## Drops
+
+- `server/agentDrop.ts` is the one implementation behind `drop` and `propose_drop`. It calls `previewProposal` twice and then `proposeChanges`, with one agent and one run throughout. It has no route of its own and never skips the gate. Placement stays unset.
+- A drop takes the board’s id and revision, the image bytes and the video hashes once, and hands them on as `Bound`. Both previews must answer with that id and revision. Images are never read again. A video is hashed as it is streamed, and other bytes end the request before the server can take it as complete.
+- Each attempt names its pass with a `passId`, the last part of the pass’s key in `server/previewGate.ts`. It keeps drops with the same agent and changes from using each other’s pass. A submission refused under a `passId` also spends the pass. Calls without one share passes as before.
+- `LiveAnswer.code` carries the server’s error and `LiveAnswer.checks` the preview’s findings between these functions. Neither reaches a tool result or the command’s output. Only `waiting-changed` is safe to retry: the server stored nothing and `propose` has withdrawn its uploads.
+- A tool marked `localOnly` in `server/readingTools.ts` is left out of `remoteTools` and refused in `dispatchTool` before its arguments are read.
+- `server/yuriful.mjs` gives Vite the checkout as its root and leaves the process in the caller’s folder. It passes `INIT_CWD` as `Io.cwd` only when npm runs the `yuriful` script. Only `drop` uses it.
+
 ## Videos
 
 - `VideoRecord` in `src/model/types.ts` uses image geometry and ownership. `assetId` identifies the original. `posterAssetId` and ordered `keyframeAssetIds` (at most eight) identify separate pictures. Include all three in save, restore and pruning checks (`referencedAssetIds` in `src/model/doc.ts`). Dimensions, duration, poster time, trim and playback settings belong to the item. Absent `muted` and `loop` both mean true.

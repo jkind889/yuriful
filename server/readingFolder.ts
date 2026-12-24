@@ -30,6 +30,7 @@ import type { BoardState } from '../src/model/ops.ts'
 import type { BoardDoc } from '../src/model/types.ts'
 import { findImageFiles, imageTypeOfFileName } from '../src/model/vaultNames.ts'
 import { listNames, readWaiting } from './files.ts'
+import { sha256Hex } from './previewGate.ts'
 import { noteKey, readSafeNoteFile, realNotesFolder, walkSafeNotesDir } from './notes.ts'
 
 /** What is asked of a folder. `board` is named as R25 names one, `item` as R23 does, `query` is the words of R24 as one string. */
@@ -51,7 +52,7 @@ const HELD_WAIT_MS = 2000
 
 /** One board file as it is on disk now. */
 type Board =
-  | { file: string; changed: number; state: 'ok'; id: string; doc: BoardDoc }
+  | { file: string; changed: number; state: 'ok'; id: string; rev: string; doc: BoardDoc }
   | { file: string; changed: number; state: 'newer' | 'unreadable' }
 
 /** R29: a folder with a `boards` or `.yuriful` folder in it, looked at without touching anything. Gives its full path. */
@@ -88,8 +89,9 @@ async function readBoards(folder: string): Promise<Board[]> {
       boards.push({ file, changed, state: 'unreadable' })
       continue
     }
-    const read = readBoardFile(bytes.toString('utf8'))
-    if (read.ok) boards.push({ file, changed, state: 'ok', id: read.meta.id, doc: docOf(read.board) })
+    const text = bytes.toString('utf8')
+    const read = readBoardFile(text)
+    if (read.ok) boards.push({ file, changed, state: 'ok', id: read.meta.id, rev: sha256Hex(text), doc: docOf(read.board) })
     else boards.push({ file, changed, state: read.reason })
   }
   return boards
@@ -269,10 +271,10 @@ async function textOf(given: string, asked: Reading): Promise<string> {
   return part.markdown
 }
 
-/** The board a name means (R25), as it is on disk now; refused as `read` refuses one. Writes nothing. */
-export async function chooseBoard(given: string, wanted: string): Promise<{ file: string; id: string; changed: number; doc: BoardDoc }> {
-  const { file, id, changed, doc } = chosen(await readBoards(checkFolder(given)), wanted)
-  return { file, id, changed, doc }
+/** The board a name means (R25), as it is on disk now; refused as `read` refuses one. `rev` is the revision the vault knows it by. Writes nothing. */
+export async function chooseBoard(given: string, wanted: string): Promise<{ file: string; id: string; rev: string; changed: number; doc: BoardDoc }> {
+  const { file, id, rev, changed, doc } = chosen(await readBoards(checkFolder(given)), wanted)
+  return { file, id, rev, changed, doc }
 }
 
 /** Every board of the folder that can be read, most recently changed first, the same moment by file name. Writes nothing. */

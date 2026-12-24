@@ -71,11 +71,22 @@ export async function sendVideo(running: { port: number; token: string }, chunks
       })
     })
   })
+  let failed: unknown
   async function* body() {
-    // The vault asset route expects a JSON line before the original bytes.
-    if (id) yield Buffer.from(JSON.stringify({ name, type, base: null, ids: [id] }) + '\n')
-    yield* checkedVideo(chunks, type, proposal ? VIDEO_VAULT_MAX_BYTES : VIDEO_REMOTE_MAX_BYTES)
+    try {
+      // The vault asset route expects a JSON line before the original bytes.
+      if (id) yield Buffer.from(JSON.stringify({ name, type, base: null, ids: [id] }) + '\n')
+      yield* checkedVideo(chunks, type, proposal ? VIDEO_VAULT_MAX_BYTES : VIDEO_REMOTE_MAX_BYTES)
+    } catch (e) {
+      failed = e
+      throw e
+    }
   }
-  const [result] = await Promise.all([answer, pipeline(body(), request)])
-  return result
+  try {
+    const [result] = await Promise.all([answer, pipeline(body(), request)])
+    return result
+  } catch (e) {
+    // The request this ends reports a lost connection, often before the reason arrives.
+    throw failed ?? e
+  }
 }

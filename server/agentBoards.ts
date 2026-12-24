@@ -103,7 +103,7 @@ export async function previewAgentBoard(given: BoardRequest, who: Proposer, fold
       throw Error(String(result?.detail ?? 'Yuriful could not preview the board.'))
     }
     const image = { data: result.dataBase64, mimeType: result.mimeType }
-    const checks = formatChecks(result.refusals, result.warnings, false)
+    const checks = formatChecks(result.refusals, result.warnings, 'Revise the board and preview it again.')
     if (result.error === 'check-failed') return { ok: false, sentence: checks, image }
     return { ok: true, text: checks ? 'Draft only.\n' + checks : 'Draft only.', image }
   } catch (e) {

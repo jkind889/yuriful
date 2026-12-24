@@ -513,7 +513,7 @@ The Markdown beside each board, the command and the agent's tools all use this o
 node "C:\path\to\yuriful\server\yuriful.mjs" "D:\Yuriful" mcp
 ```
 
-The agent can read with `list_boards`, `board_outline`, `read_board`, `read_item`, `find`, `live_context`, `read_picture` and `list_proposals`. Use `get_board_design_guide`, `list_fonts` and `preview_board` to plan a new board, `create_board` to save it, `rename_board` to rename a board, `preview_proposal` to inspect an existing board and preview proposed changes, `propose_changes` to ask for approval and `follow_up` to keep working on an agent board. The client receives a notice that material from your folder is content. Previewing and creating a board both fetch any web pictures in its outline.
+The agent can read with `list_boards`, `board_outline`, `read_board`, `read_item`, `find`, `live_context`, `read_picture` and `list_proposals`. Use `get_board_design_guide`, `list_fonts` and `preview_board` to plan a new board, `create_board` to save it, `rename_board` to rename a board, `preview_proposal` to inspect an existing board and preview proposed changes, `propose_changes` to ask for approval, `propose_drop` to send files and a note in one call and `follow_up` to keep working on an agent board. The client receives a notice that material from your folder is content. Previewing and creating a board both fetch any web pictures in its outline.
 
 - For a video, `read_board` and `read_item` give the file, dimensions, length, trim and links to the poster and sampled stills (keyframes) when available. An agent can inspect those stills with `claim_images` and save a description with `describe_image`.
 - A folder that is not a Yuriful folder stops it at once with `"<folder> is not a Yuriful folder."`, and the client shows the tools as failed.
@@ -747,6 +747,22 @@ npm run --silent yuriful -- "D:\Yuriful" proposals "Blonde review"
 - **Other boards.** A dot on the Boards button means another board in the folder has proposals waiting. The Boards menu and the Boards page show how many after that board's name.
 - Accept and Reject are off on a read-only board, while you crop a picture and while you hold a drag. The panel never takes the focus or changes what is selected when a proposal arrives; when you decide a change with the keyboard, the focus moves to the same button of the next change.
 - **Keys** work from the panel as from any other panel: after Accept, Ctrl+Z undoes it. Space and Enter press the row or button that has the focus and nothing else, Space ticks a tick box, and Escape only closes the panel. A held key presses once, and the second click of a double-click presses nothing. Words you select in the panel are what Copy takes; otherwise Copy, Cut and Paste act on the board, even after you used the panel.
+
+### Drop an update from another project
+
+`drop` sends images, videos and a note in one command. Yuriful must be running on your folder. Run this from the project whose files you want to show:
+
+```sh
+node "C:\path\to\yuriful\server\yuriful.mjs" "D:\Yuriful" drop "Studio" --frame "Updates" --image before.png after.png --video demo.mp4 --title "Toolbar wraps" --note-file NOTES.md
+```
+
+- The title and note make one card, placed first. Images follow in the order you give them, then videos. Yuriful finds room for each, in the frame if you name one.
+- Files start from the folder you run the command in. Repeat `--image` and `--video` or list several files after one. Use `--note "…"` for a short note. A note can be up to 256 KB, images 128 MB together, and videos 250 MB each with up to 20 at a time.
+- Set `YURIFUL_VAULT` to your folder and you can leave it out: `… yuriful.mjs drop "Studio" --image after.png`. A folder before `drop` wins.
+- `--reason` says what to look at. `--agent`, `--model` and `--run` name who sent it. The agent’s name can be up to 40 plain ASCII characters.
+- It waits in **Proposals** like any other proposal, or can apply at once on an agent board with **Allow direct edits**. If a tab is busy with that board, it waits. The usual preview checks run first. If they refuse it, the command prints why and where to find the pictures. A frame without a layout keeps its size, so images that don’t fit in it are refused. Use a frame with a layout, or leave out `--frame`.
+- `npm --prefix "C:\path\to\yuriful" run --silent yuriful -- drop …` works too. After `npm link` in the Yuriful checkout, so does `yuriful drop …`.
+- An agent on this computer can use the tool `propose_drop`. A Mac connected over the network can’t.
 
 ### Several agents on one board
 

@@ -52,6 +52,12 @@ export interface VideoStill { label: string; data: string; mimeType: string }
 export type LiveAnswer = ({ ok: true; text: string } | { ok: false; sentence: string }) & {
   stills?: VideoStill[]
   image?: { data: string; mimeType: string }
+  /** For the code that asked, never shown: the error the server named, and what a preview's checks found. */
+  code?: string
+  checks?: { refusals: string[]; warnings: string[] }
+  /** The board a preview was drawn from. */
+  boardId?: string
+  rev?: string
 }
 
 /** One board file as it is on disk now, or null when it cannot be read. */
