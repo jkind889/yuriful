@@ -124,19 +124,21 @@ export function createPreviewGate({ ttlMs = PASS_TTL_MS, now = Date.now } = {}) 
     return consume ? forget(key) : entries.has(key)
   }
   type Look = [agent: string, boardId: string, rev: string]
-  type Changes = [...Look, fingerprint: string]
+  /** `passId` names the one submission a pass is for. Without it, any submission of the same changes by the agent can use the pass. */
+  type Changes = [...Look, fingerprint: string, passId?: string]
+  const proposalKey = ([agent, boardId, rev, fingerprint, passId = '']: Changes) => ['proposal', agent, boardId, rev, fingerprint, passId]
   type Creation = [agent: string, fingerprint: string]
   return {
     recordLook: (...key: Look) => record(key[1], undefined, 'look', ...key),
     hasLooked: (...key: Look) => check(false, 'look', ...key),
-    grantProposalPass: (agent: string, boardId: string, rev: string, fingerprint: string, artifacts?: PassArtifacts) =>
-      record(boardId, artifacts, 'proposal', agent, boardId, rev, fingerprint),
-    hasProposalPass: (...key: Changes) => check(false, 'proposal', ...key),
+    grantProposalPass: (agent: string, boardId: string, rev: string, fingerprint: string, artifacts?: PassArtifacts, passId?: string) =>
+      record(boardId, artifacts, ...proposalKey([agent, boardId, rev, fingerprint, passId])),
+    hasProposalPass: (...key: Changes) => check(false, ...proposalKey(key)),
     proposalPassArtifacts: (...key: Changes): PassArtifacts | undefined => {
       current()
-      return entries.get(JSON.stringify(['proposal', ...key]))?.artifacts
+      return entries.get(JSON.stringify(proposalKey(key)))?.artifacts
     },
-    consumeProposalPass: (...key: Changes) => check(true, 'proposal', ...key),
+    consumeProposalPass: (...key: Changes) => check(true, ...proposalKey(key)),
     grantBoardPass: (...key: Creation) => record(undefined, undefined, 'board', ...key),
     hasBoardPass: (...key: Creation) => check(false, 'board', ...key),
     consumeBoardPass: (...key: Creation) => check(true, 'board', ...key),

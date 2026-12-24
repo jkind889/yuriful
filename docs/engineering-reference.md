@@ -51,6 +51,8 @@ Read the project map before working in unfamiliar code, the lifecycle checklist 
 ## Drops
 
 - `server/agentDrop.ts` is the one implementation behind `drop` and `propose_drop`. It calls `previewProposal` twice and then `proposeChanges`, with one agent and one run throughout. It has no route of its own and never skips the gate. Placement stays unset.
+- A drop takes the board’s id and revision, the image bytes and the video hashes once, and hands them on as `Bound`. Both previews must answer with that id and revision. Images are never read again. A video is hashed as it is streamed, and other bytes end the request before the server can take it as complete.
+- Each attempt names its pass with a `passId`, the last part of the pass’s key in `server/previewGate.ts`. It keeps drops with the same agent and changes from using each other’s pass. A submission refused under a `passId` also spends the pass. Calls without one share passes as before.
 - `LiveAnswer.code` carries the server’s error and `LiveAnswer.checks` the preview’s findings between these functions. Neither reaches a tool result or the command’s output. Only `waiting-changed` is safe to retry: the server stored nothing and `propose` has withdrawn its uploads.
 - A tool marked `localOnly` in `server/readingTools.ts` is left out of `remoteTools` and refused in `dispatchTool` before its arguments are read.
 - `server/yuriful.mjs` gives Vite the checkout as its root and leaves the process in the caller’s folder. It passes `INIT_CWD` as `Io.cwd` only when npm runs the `yuriful` script. Only `drop` uses it.

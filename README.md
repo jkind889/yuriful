@@ -759,8 +759,8 @@ node "C:\path\to\yuriful\server\yuriful.mjs" "D:\Yuriful" drop "Studio" --frame 
 - The title and note make one card, placed first. Images follow in the order you give them, then videos. Yuriful finds room for each, in the frame if you name one.
 - Files start from the folder you run the command in. Repeat `--image` and `--video` or list several files after one. Use `--note "…"` for a short note. A note can be up to 256 KB, images 128 MB together, and videos 250 MB each with up to 20 at a time.
 - Set `YURIFUL_VAULT` to your folder and you can leave it out: `… yuriful.mjs drop "Studio" --image after.png`. A folder before `drop` wins.
-- `--reason` says what to look at. `--agent`, `--model` and `--run` name who sent it.
-- It waits in **Proposals** like any other proposal, or applies at once on an agent board with **Allow direct edits**. The usual preview checks run first. If they refuse it, the command prints why and where to find the pictures. A frame without a layout keeps its size, so images that don’t fit in it are refused. Use a frame with a layout, or leave out `--frame`.
+- `--reason` says what to look at. `--agent`, `--model` and `--run` name who sent it. The agent’s name can be up to 40 plain ASCII characters.
+- It waits in **Proposals** like any other proposal, or can apply at once on an agent board with **Allow direct edits**. If a tab is busy with that board, it waits. The usual preview checks run first. If they refuse it, the command prints why and where to find the pictures. A frame without a layout keeps its size, so images that don’t fit in it are refused. Use a frame with a layout, or leave out `--frame`.
 - `npm --prefix "C:\path\to\yuriful" run --silent yuriful -- drop …` works too. After `npm link` in the Yuriful checkout, so does `yuriful drop …`.
 - An agent on this computer can use the tool `propose_drop`. A Mac connected over the network can’t.
 

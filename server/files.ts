@@ -61,6 +61,17 @@ export function writingIn<T>(dir: string, write: () => T): T {
   }
 }
 
+/** The bytes of an open file, at most `maxBytes` of them. Throws `tooLarge` past that, however much the file grows while it is read. */
+export async function* boundedChunks(handle: fs.promises.FileHandle, maxBytes: number, tooLarge: () => Error): AsyncGenerator<Buffer> {
+  let size = 0
+  // `end` is the last byte read, so this asks for one byte more than is allowed.
+  for await (const chunk of handle.createReadStream({ start: 0, end: maxBytes, autoClose: false }) as AsyncIterable<Buffer>) {
+    size += chunk.length
+    if (size > maxBytes) throw tooLarge()
+    yield chunk
+  }
+}
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** A temporary file's path in `dir`, named for `owner` so that only that owner's next start removes it. */

@@ -491,7 +491,7 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
     const agent = agentName(req.headers[AGENT_HEADER.toLowerCase()])
     let check
     try {
-      check = z.object({ fingerprint: z.string().regex(/^[a-f0-9]{64}$/), board: z.string().optional() }).parse(JSON.parse((await readBody(req, 4096)).toString('utf8')))
+      check = z.object({ fingerprint: z.string().regex(/^[a-f0-9]{64}$/), board: z.string().optional(), passId: z.string().regex(PROPOSAL_ID).optional() }).parse(JSON.parse((await readBody(req, 4096)).toString('utf8')))
     } catch {
       return send(res, 400, { ok: false, detail: 'Check the preview request.' })
     }
@@ -502,7 +502,7 @@ async function route(vault: Vault, key: string, req: IncomingMessage, res: Serve
       if (!file) return
       const board = await vault.proposalBoard(file)
       if ('ok' in board) return send(res, PROPOSAL_STATUS[board.error] ?? 400, board)
-      if (!gate.hasProposalPass(agent, board.id, board.rev, check.fingerprint)) return send(res, 409, noProposalPass)
+      if (!gate.hasProposalPass(agent, board.id, board.rev, check.fingerprint, check.passId)) return send(res, 409, noProposalPass)
     }
     send(res, 200, { ok: true })
   } else if (url.pathname === '/api/preview/board') {
@@ -1076,6 +1076,7 @@ function uploadedHashes(folder: string, images: ReadonlyMap<string, DraftImage>,
 const proposalPreviewBody = z.object({
   supersedes: z.array(z.string()).optional(),
   request: z.string().optional(),
+  passId: z.string().regex(PROPOSAL_ID).optional(),
   videos: z.array(z.object({ file: z.string().min(1), name: z.string().min(1).optional(), previewVideoId: z.string().min(1) })).max(MAX_PROPOSAL_VIDEOS).default([]),
   changes: z.array(z.unknown()).default([]),
   assets: z.array(z.object({ file: z.string().min(1), name: z.string().min(1).optional(), mimeType: z.string(), dataBase64: z.string().min(1) })).max(100).default([]),
@@ -1217,18 +1218,18 @@ async function renderProposalPreview(vault: Vault, req: IncomingMessage, res: Se
   if (gate && gate.boardVersion(board.id) !== boardVer) {
     return send(res, 409, { ok: false, error: 'conflict', detail: 'The board changed while drawing the preview. Look at the board again.' })
   }
-  const base = { ok: true, boardFile: file, rev: board.rev, overview: result.overview }
+  const base = { ok: true, boardFile: file, boardId: board.id, rev: board.rev, overview: result.overview }
   if (!changes.length) {
     gate?.recordLook(agent, board.id, board.rev)
     return send(res, 200, { ...base, mode: 'look' })
   }
   const fingerprint = proposalChangesFingerprint(changes, hashes, { supersedes: input.supersedes, request: linked.request, rows: linked.rows })
   if (result.checks?.refusals.length) {
-    gate?.consumeProposalPass(agent, board.id, board.rev, fingerprint)
+    gate?.consumeProposalPass(agent, board.id, board.rev, fingerprint, input.passId)
     return send(res, 422, { ok: false, error: 'check-failed', ...result.checks, overview: result.overview, ...(result.close && { close: result.close }) })
   }
   if (!result.close) return send(res, 422, { ok: false, detail: 'Yuriful could not draw the close view.' })
-  gate?.grantProposalPass(agent, board.id, board.rev, fingerprint, { ...passArtifacts(result), reservation: reservationOf(linked.others), ...(extractedVideos.size && { extractedVideos }) })
+  gate?.grantProposalPass(agent, board.id, board.rev, fingerprint, { ...passArtifacts(result), reservation: reservationOf(linked.others), ...(extractedVideos.size && { extractedVideos }) }, input.passId)
   send(res, 200, { ...base, mode: 'changes', close: result.close, boxes: result.boxes, warnings: result.checks?.warnings ?? [], ...(extra?.waiting && { waiting: extra.waiting.length }) })
 }
 
@@ -1306,6 +1307,7 @@ async function proposalRoute(
     // A direct edit may fall back to pending after checking the draft. Materialize only once.
     let fingerprint: string | undefined
     let matched: PassArtifacts | undefined
+    let forget: (() => void) | undefined
     const artifactsFor: ProposalArtifacts | undefined = gate && (async (boardId, rev, writeStill) => {
       if (matched) return matched
       if (draft.changes.some(c => (c?.kind === 'add-image' && !images.has(c.file)) || (c?.kind === 'add-video' && !videos.has(c.file)))) return
@@ -1324,8 +1326,9 @@ async function proposalRoute(
       const links = linkDraft(vault.folder, boardId, draft, readCollection(vault.folder, boardId))
       if (!links.ok) return
       fingerprint = proposalChangesFingerprint(draft.changes, hashes, { supersedes: draft.supersedes, request: links.linked.request, rows: links.linked.rows })
-      matched = gate.proposalPassArtifacts(agent, boardId, rev, fingerprint)
+      matched = gate.proposalPassArtifacts(agent, boardId, rev, fingerprint, draft.passId)
       if (!matched) return
+      forget = () => gate.consumeProposalPass(agent, boardId, rev, fingerprint!, draft.passId)
       for (const [file, id] of videos) {
         const stills = matched.extractedVideos?.get(hashes.get(file)!)
         if (!stills) return
@@ -1340,14 +1343,16 @@ async function proposalRoute(
       return matched
     })
     const consume = gate && ((boardId: string, rev: string) =>
-      !!fingerprint && !!matched && gate.proposalPassArtifacts(agent, boardId, rev, fingerprint) === matched &&
-      gate.consumeProposalPass(agent, boardId, rev, fingerprint))
+      !!fingerprint && !!matched && gate.proposalPassArtifacts(agent, boardId, rev, fingerprint, draft.passId) === matched &&
+      gate.consumeProposalPass(agent, boardId, rev, fingerprint, draft.passId))
     let result
     try {
       result = follow
         ? await vault.followUp(name, follow, draft, agent, () => live?.hasBoard(name, follow) ?? true, isBusy, consume, artifactsFor)
         : await vault.propose(name, draft, agent, undefined, isBusy, consume, artifactsFor)
     } finally {
+      // Nothing else can use a pass kept for this submission. Its pictures would stay in memory for 30 minutes.
+      if (draft.passId !== undefined && !result?.ok) forget?.()
       if (gate && uploads.size) {
         if (!result?.ok) await vault.settleDraftUploads(agent, uploads, 'rejected')
         else {

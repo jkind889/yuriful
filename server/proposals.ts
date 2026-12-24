@@ -84,12 +84,13 @@ const DRAFT_FORM = 'A proposal is JSON: { "reason": "…", "changes": [ … ], "
 /** The body of `POST …/proposals` (A28, T22) read, or the sentence that refuses it. Says nothing about the changes themselves: `readDraft` does. */
 export function readDraftBody(body: unknown): ProposalDraftRequest | string {
   if (!isObj(body)) return DRAFT_FORM
-  const unknown = Object.keys(body).filter((k) => !['reason', 'changes', 'run', 'images', 'videos', 'supersedes', 'request', 'model'].includes(k))
+  const unknown = Object.keys(body).filter((k) => !['reason', 'changes', 'run', 'images', 'videos', 'supersedes', 'request', 'model', 'passId'].includes(k))
   if (unknown.length > 0) return `A proposal holds no “${unknown[0]}”. ${DRAFT_FORM}`
   const refused = reasonRefusal(body.reason)
   if (refused !== null) return refused
   if (!Array.isArray(body.changes)) return `The changes must be a list. ${DRAFT_FORM}`
   if (body.run !== undefined && (typeof body.run !== 'string' || !PROPOSAL_ID.test(body.run))) return 'A run is named by letters, digits, “_” and “-”.'
+  if (body.passId !== undefined && (typeof body.passId !== 'string' || !PROPOSAL_ID.test(body.passId))) return 'A pass is named by up to 128 letters, digits, “_” and “-”.'
   const ties = tiesRefusal(body)
   if (ties !== null) return ties
   if (body.model !== undefined && typeof body.model !== 'string') return 'The model is named in words.'
@@ -101,6 +102,7 @@ export function readDraftBody(body: unknown): ProposalDraftRequest | string {
     reason: body.reason as string,
     changes: body.changes as ProposalDraftRequest['changes'],
     ...(body.run !== undefined && { run: body.run as string }),
+    ...(body.passId !== undefined && { passId: body.passId as string }),
     ...(body.supersedes !== undefined && { supersedes: body.supersedes as string[] }),
     ...(body.request !== undefined && { request: body.request as string }),
     ...(model !== undefined && { model }),

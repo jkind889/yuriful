@@ -2,6 +2,7 @@
 /// <reference types="node" />
 import { once } from 'node:events'
 import fs from 'node:fs'
+import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -15,14 +16,15 @@ import { findImageFile } from '../src/model/vaultNames.ts'
 import { DROP_LOCAL_ONLY, dropChanges, proposeDrop, type DropInput } from './agentDrop.ts'
 import type { Proposer } from './agentProposals.ts'
 import { macEditor, type Role } from './macEditor.ts'
-import { apiRequest, makePng, proposalsDirOf, readStoredProposals, saveUpdatedBoard, sendHttp, startProposalServer, stubPreviewRenderer, type ProposalServer } from './proposals.testkit.ts'
+import { apiRequest, makePng, makeSecondDoc, proposalsDirOf, readStoredProposals, saveUpdatedBoard, sendHttp, startProposalServer, stubPreviewRenderer, type ProposalServer } from './proposals.testkit.ts'
 import { callTool } from './readingTools.ts'
-import { removeDir, tempDir } from './testing.ts'
+import { removeDir, tempDir, wholeSave } from './testing.ts'
 import { mp4 } from './video.testkit.ts'
 
 const servers: ProposalServer[] = []
 const dirs: string[] = []
 afterEach(async () => {
+  vi.restoreAllMocks()
   for (const s of servers.splice(0)) await s.close()
   for (const dir of dirs.splice(0)) removeDir(dir)
 })
@@ -39,12 +41,16 @@ function project() {
   return dir
 }
 
-/** A gated vault, as `npm run vault` runs one. `during` runs while a preview of changes is drawn. */
-async function open(during?: (s: ProposalServer) => Promise<unknown>, checks = { refusals: [] as string[], warnings: [] as string[] }) {
+const DRIFTED = 'The board or a file changed while this was being prepared. Drop it again.'
+const AGENT_NAME = 'Give the agent’s name in up to 40 plain ASCII characters, with single spaces.'
+
+/** A gated vault, as `npm run vault` runs one. `during` runs while a preview of changes is drawn, `looking` while the board alone is. */
+async function open(during?: (s: ProposalServer) => Promise<unknown>, checks = { refusals: [] as string[], warnings: [] as string[] }, looking?: () => void) {
   const renderer = stubPreviewRenderer()
   const plain = renderer.renderProposal.bind(renderer)
   const draw = vi.fn<typeof renderer.renderProposal>(async (request) => {
     if (request.proposal) await during?.(s)
+    else looking?.()
     const result = await plain(request)
     return result.ok && request.proposal ? { ...result, checks } : result
   })
@@ -60,6 +66,12 @@ async function open(during?: (s: ProposalServer) => Promise<unknown>, checks = {
 
 /** Another agent's card, stored without a preview of its own. */
 const rival = (s: ProposalServer) => s.vault.propose(s.boardFile, { reason: 'Rival', changes: [{ kind: 'add-text', words: 'Rival' }] }, 'Rival')
+
+/** The same board under the same title, with one item moved. */
+const movedBoard = (s: ProposalServer) => ({ ...s.boardDoc, objects: s.boardDoc.objects.map((o) => (o.id === 'tx-loose' ? { ...o, left: o.left + 40 } : o)) })
+
+/** A second video that starts as `mp4` does. */
+const otherMp4 = Buffer.concat([mp4.subarray(0, 12), Buffer.alloc(1024, 1)])
 
 const words = (answer: { ok: boolean; text?: string; sentence?: string }) => answer.text ?? answer.sentence ?? ''
 
@@ -138,13 +150,13 @@ describe('proposeDrop', () => {
     const { s, cwd, draw, drop, stored, assets } = await open()
     const put = (name: string, bytes: string | Buffer) => fs.writeFileSync(path.join(cwd, name), bytes)
     // Sparse: only the size matters.
-    const sized = (name: string, size: number) => { put(name, ''); fs.truncateSync(path.join(cwd, name), size) }
+    const sized = (name: string, size: number, head: string | Buffer = '') => { put(name, head); fs.truncateSync(path.join(cwd, name), size) }
     put('blank.md', ' \n')
     put('utf16.md', Buffer.from('\ufeffnote', 'utf16le'))
     sized('long.md', 256 * 1024 + 1)
     sized('big.mp4', 250 * 1024 * 1024 + 1)
-    sized('half-1.png', 65 * 1024 * 1024)
-    sized('half-2.png', 65 * 1024 * 1024)
+    sized('half-1.png', 65 * 1024 * 1024, makePng(4, 4))
+    sized('half-2.png', 65 * 1024 * 1024, makePng(4, 4))
     const before = assets()
     const image = { images: ['before.png'] }
     const cases: Array<[Partial<DropInput>, string, Proposer?]> = [
@@ -170,8 +182,7 @@ describe('proposeDrop', () => {
       [{ ...image, title: 'a\nb' }, 'Give the title in one line of up to 200 characters.'],
       [{ ...image, board: 'Nowhere' }, 'No board'],
       [{ ...image, frame: 'Nowhere' }, 'Nowhere'],
-      [image, 'Give the agent’s name in up to 120 characters.', { agent: ' ' }],
-      [image, 'Give the agent’s name in up to 120 characters.', { agent: 'a'.repeat(121) }],
+      ...[' ', 'a'.repeat(41), 'café', 'Worker—1', 'Worker  1', 'Worker\t1', 'Worker\u00071'].map((agent): [Partial<DropInput>, string, Proposer] => [image, AGENT_NAME, { agent, strictAgent: true }]),
       [image, 'A run is named by up to 128 letters, digits, “_” and “-”.', { run: 'my run' }],
       [image, DROP_LOCAL_ONLY, { remote: true }],
     ]
@@ -224,9 +235,9 @@ describe('proposeDrop', () => {
     expect(assets()).toEqual(before)
   })
 
-  it('does not try again when the pass is gone for another reason', async () => {
-    const { cwd, draw, drop, stored } = await open(async () => fs.writeFileSync(path.join(cwd, 'before.png'), makePng(20, 20)))
-    expect(await drop({ images: ['before.png'] })).toMatchObject({ ok: false, sentence: 'The board or a file changed while this was being prepared. Drop it again.' })
+  it('does not try again when the board is saved during the preview', async () => {
+    const { draw, drop, stored } = await open((s) => saveUpdatedBoard(s, movedBoard(s), s.boardRev))
+    expect(await drop({ images: ['before.png'] })).toMatchObject({ ok: false, sentence: DRIFTED })
     expect(draw).toHaveBeenCalledTimes(2)
     expect(stored()).toEqual([])
   })
@@ -457,7 +468,190 @@ describe('proposeDrop', () => {
   })
 })
 
+describe('proposeDrop: what it holds fast', () => {
+  /** Another run of the same agent previews the file as it is now, and never submits. */
+  const previewed = async (s: ProposalServer, ...wanted: object[]) => {
+    for (const changes of [undefined, wanted]) {
+      const seen = await callTool(s.dir, 'preview_proposal', { board: s.boardFile, ...(changes && { changes }) }, { agent: 'Command line' })
+      expect(seen.isError, seen.text).toBe(false)
+    }
+  }
+
+  it('submits the image it previewed when the file is replaced, also by one another run has a pass for', async () => {
+    let dropping = false
+    const { s, cwd, drop, stored, assets } = await open(async () => { if (dropping) fs.writeFileSync(file, makePng(99, 99)) })
+    const file = path.join(cwd, 'before.png')
+    fs.writeFileSync(file, makePng(99, 99))
+    await previewed(s, { kind: 'add-image', file })
+    fs.writeFileSync(file, makePng(30, 30))
+    dropping = true
+    const answer = await drop({ images: ['before.png'] })
+    expect(answer.ok, words(answer)).toBe(true)
+    expect(stored()).toMatchObject([{ items: [{ kind: 'add-image', sourceWidth: 30, sourceHeight: 30 }] }])
+    const item = stored()[0]!.items[0]!
+    const kept = item.kind === 'add-image' && findImageFile(item.asset, assets())
+    expect(fs.readFileSync(path.join(s.dir, 'assets', kept as string)).equals(makePng(30, 30))).toBe(true)
+  })
+
+  it('submits the image and note it read at the start when both are replaced during the look', async () => {
+    const { cwd, drop, stored } = await open(undefined, undefined, () => {
+      fs.writeFileSync(path.join(cwd, 'before.png'), makePng(99, 99))
+      fs.writeFileSync(path.join(cwd, 'NOTES.md'), 'Something else')
+    })
+    const answer = await drop({ images: ['before.png'], noteFile: 'NOTES.md' })
+    expect(answer.ok, words(answer)).toBe(true)
+    expect(stored()).toMatchObject([{ items: [{ words: '- Toolbar **wraps**\n- Focus ring kept\n' }, { sourceWidth: 90, sourceHeight: 50 }] }])
+  })
+
+  it.each([
+    ['another video that has a pass', (file: string) => fs.writeFileSync(file, otherMp4)],
+    ['something that is no video', (file: string) => fs.writeFileSync(file, 'garbage bytes, no container')],
+    ['nothing', (file: string) => fs.rmSync(file)],
+  ])('refuses a video replaced during the preview by %s', async (_what, replace) => {
+    let dropping = false
+    const { s, cwd, drop, stored, assets } = await open(async () => { if (dropping) replace(file) })
+    const file = path.join(cwd, 'demo.mp4')
+    fs.writeFileSync(file, otherMp4)
+    await previewed(s, { kind: 'add-image', file: path.join(cwd, 'before.png') }, { kind: 'add-video', file })
+    fs.writeFileSync(file, mp4)
+    dropping = true
+    const before = assets()
+    const propose = vi.spyOn(s.vault, 'propose')
+    expect(await drop({ images: ['before.png'], videos: ['demo.mp4'] })).toMatchObject({ ok: false, sentence: DRIFTED })
+    expect(propose).not.toHaveBeenCalled()
+    expect(stored()).toEqual([])
+    await vi.waitFor(() => expect(assets()).toEqual(before))
+  })
+
+  it('refuses a video replaced before it is staged, and draws nothing of it', async () => {
+    const { cwd, draw, drop, stored } = await open(undefined, undefined, () => fs.writeFileSync(path.join(cwd, 'demo.mp4'), otherMp4))
+    expect(await drop({ videos: ['demo.mp4'] })).toMatchObject({ ok: false, sentence: DRIFTED })
+    expect(draw).toHaveBeenCalledTimes(1)
+    expect(stored()).toEqual([])
+  })
+
+  it('refuses a video whose end changes while it is uploaded, and keeps none of it', async () => {
+    const { s, cwd, drop, stored, assets } = await open()
+    const file = path.join(cwd, 'demo.mp4')
+    const size = 32 * 1024 * 1024
+    fs.truncateSync(file, size)
+    const before = assets()
+    const propose = vi.spyOn(s.vault, 'propose')
+    const begin = s.vault.beginAssetStream.bind(s.vault)
+    const begun = vi.spyOn(s.vault, 'beginAssetStream').mockImplementation(async () => {
+      const fd = fs.openSync(file, 'r+')
+      fs.writeSync(fd, 'x', size - 1)
+      fs.closeSync(fd)
+      return begin()
+    })
+    expect(await drop({ images: ['before.png'], videos: ['demo.mp4'] })).toMatchObject({ ok: false, sentence: DRIFTED })
+    expect(begun).toHaveBeenCalledTimes(1)
+    expect(propose).not.toHaveBeenCalled()
+    expect(stored()).toEqual([])
+    await vi.waitFor(() => expect(assets()).toEqual(before))
+  })
+
+  it.each([
+    ['another board takes the file’s name', (s: ProposalServer) => fs.writeFileSync(path.join(s.dir, 'boards', s.boardFile), wholeSave({ ...makeSecondDoc(), title: 'Someone else’s' }, null, 'naky', 'board-other').text)],
+    ['the board is saved', (s: ProposalServer) => saveUpdatedBoard(s, movedBoard(s), s.boardRev)],
+    ['the board is gone', (s: ProposalServer) => fs.rmSync(path.join(s.dir, 'boards', s.boardFile))],
+    ['the video is replaced', (_s: ProposalServer, cwd: string) => fs.writeFileSync(path.join(cwd, 'demo.mp4'), otherMp4)],
+  ])('does not send its second attempt when %s first', async (_what, change) => {
+    let rivals = 0
+    const { s, cwd, drop, stored, assets } = await open(async (server) => { if (rivals++ === 0) await rival(server) })
+    const before = assets()
+    const propose = s.vault.propose.bind(s.vault)
+    const errors: unknown[] = []
+    vi.spyOn(s.vault, 'propose').mockImplementation(async (...args) => {
+      const result = await propose(...args)
+      if (!result.ok) {
+        errors.push(result.error)
+        await change(s, cwd)
+      }
+      return result
+    })
+    expect(await drop({ note: 'Findings', images: ['before.png'], videos: ['demo.mp4'] })).toMatchObject({ ok: false, sentence: DRIFTED })
+    expect(errors).toEqual(['waiting-changed'])
+    expect(stored().map((p) => p.author.name)).toEqual(['Rival'])
+    expect(readStoredProposals(s.dir, 'board-other')).toEqual([])
+    await vi.waitFor(() => expect(assets()).toEqual(before))
+  })
+
+  it.each([['different runs', ['run-1', 'run-2']], ['the same run', ['run-1', 'run-1']]])('stores both of two identical drops sent together from %s', async (_what, runs) => {
+    // Both first previews are drawn before either drop goes on, so both passes are there at once.
+    let arrived = 0
+    let release = () => {}
+    const both = new Promise<void>((resolve) => { release = resolve })
+    const { drop, stored } = await open(async () => {
+      if (++arrived === 2) release()
+      await both
+    })
+    const answers = await Promise.all(runs.map((run) => drop({ note: 'Findings' }, { run })))
+    for (const answer of answers) expect(answer.ok, words(answer)).toBe(true)
+    expect(stored().map((p) => [p.author.name, p.run]).sort()).toEqual(runs.map((run) => ['Command line', run]))
+  })
+
+  it('refuses files past their limit before reading them, and a note that grows while it is read', async () => {
+    const { cwd, draw, drop } = await open()
+    fs.writeFileSync(path.join(cwd, 'huge.png'), makePng(4, 4))
+    fs.truncateSync(path.join(cwd, 'huge.png'), 1024 ** 3)
+    fs.writeFileSync(path.join(cwd, 'long.md'), 'x'.repeat(256 * 1024 + 1))
+    const openFile = fs.promises.open.bind(fs.promises)
+    const read: string[] = []
+    let hideSize = false
+    vi.spyOn(fs.promises, 'open').mockImplementation(async (file, ...rest) => {
+      const handle = await openFile(file, ...rest)
+      const stat = await handle.stat()
+      if (hideSize) handle.stat = (async () => Object.assign(Object.create(Object.getPrototypeOf(stat)), stat, { size: 1 })) as typeof handle.stat
+      const stream = handle.createReadStream.bind(handle)
+      handle.createReadStream = (options) => {
+        read.push(path.basename(String(file)))
+        return stream(options)
+      }
+      return handle
+    })
+    expect(await drop({ images: ['huge.png'] })).toMatchObject({ ok: false, sentence: 'Drop up to 128 MB of images at a time.' })
+    expect(await drop({ noteFile: 'long.md' })).toMatchObject({ ok: false, sentence: 'long.md is larger than the 256 KB a note can be.' })
+    expect(read).toEqual([])
+    hideSize = true
+    expect(await drop({ noteFile: 'long.md' })).toMatchObject({ ok: false, sentence: 'long.md is larger than the 256 KB a note can be.' })
+    expect(read).toEqual(['long.md'])
+    expect(draw).not.toHaveBeenCalled()
+  })
+
+  it('sends once and keeps the image when the answer is lost after the proposal was stored', async () => {
+    const { s, draw, drop, stored, assets } = await open()
+    const propose = vi.spyOn(s.vault, 'propose')
+    const writeHead = http.ServerResponse.prototype.writeHead
+    let lost = 0
+    vi.spyOn(http.ServerResponse.prototype, 'writeHead').mockImplementation(function (this: http.ServerResponse, ...args: unknown[]) {
+      if (args[0] === 201) {
+        lost++
+        expect(stored()).toHaveLength(1)
+        this.destroy()
+        return this
+      }
+      return Reflect.apply(writeHead, this, args) as http.ServerResponse
+    })
+    expect((await drop({ note: 'Findings', images: ['before.png'] })).ok).toBe(false)
+    expect(lost).toBe(1)
+    expect(propose).toHaveBeenCalledTimes(1)
+    expect(draw).toHaveBeenCalledTimes(2)
+    expect(stored()).toHaveLength(1)
+    const item = stored()[0]!.items[1]!
+    const kept = item.kind === 'add-image' && findImageFile(item.asset, assets())
+    expect(fs.readFileSync(path.join(s.dir, 'assets', kept as string)).equals(makePng(90, 50))).toBe(true)
+  })
+})
+
 describe('propose_drop', () => {
+  it('shortens a client’s own name as the other tools do', async () => {
+    const { s, stored } = await open()
+    const long = 'Codex desktop client for a very long project name'
+    for (const agent of [long, 'x'.repeat(200), 'Café  client']) expect(await callTool(s.dir, 'propose_drop', { board: 'Studio', note: 'x' }, { agent, run: 'session-1' })).toMatchObject({ isError: false })
+    expect(stored().map((p) => p.author.name).sort()).toEqual(['Caf client', long.slice(0, 40).trim(), 'x'.repeat(40)])
+  })
+
   it('sends the session’s run unless given one, and hands back the pictures of a refusal', async () => {
     const checks = { refusals: [] as string[], warnings: [] as string[] }
     const { s, cwd, stored } = await open(undefined, checks)

@@ -69,6 +69,26 @@ describe('drop: what it takes', () => {
     expect(stored()).toMatchObject([{ author: { name: 'Builder' }, model: 'Opus', run: 'task-1', reason: 'Check the ring', items: [{ words: 'Focus ring kept\n' }] }])
   })
 
+  it('keeps an agent’s name as typed, or refuses it', async () => {
+    const { s, stored } = await open()
+    const name = 'Repo worker 12345678901234567890 toolbar'
+    expect(name).toHaveLength(40)
+    expect(await command([s.dir, 'drop', 'Studio', '--note', 'x', '--agent', name])).toMatchObject({ code: 0, err: '' })
+    for (const agent of [`${name}s`, 'café', 'Worker—1', 'Worker  1']) {
+      expect(await command([s.dir, 'drop', 'Studio', '--note', 'x', '--agent', agent]), agent).toEqual({ code: 1, out: '', err: 'Give the agent’s name in up to 40 plain ASCII characters, with single spaces.\n' })
+    }
+    expect(stored().map((p) => p.author.name)).toEqual([name])
+  })
+
+  it('takes --help and -h as the words of an option', async () => {
+    const { s, stored } = await open()
+    expect(await command([s.dir, 'drop', 'Studio', '--note', '--help'])).toMatchObject({ code: 0, err: '' })
+    vi.stubEnv('YURIFUL_VAULT', s.dir)
+    expect(await command(['drop', 'Studio', '--title', '-h'])).toMatchObject({ code: 0, err: '' })
+    expect(stored().map((p) => p.items.map((item) => item.kind === 'add-text' && item.words))).toEqual(expect.arrayContaining([['--help'], ['## -h']]))
+    expect(await command([project, 'rename-board', 'Studio', '--title', '-h'])).toMatchObject({ code: 1, out: '' })
+  })
+
   it('refuses words it cannot use in one sentence', async () => {
     const once = ['--frame', '--note', '--note-file', '--title', '--reason', '--agent', '--model', '--run']
     const cases: Array<[string[], string]> = [
@@ -166,7 +186,10 @@ describe('drop: which folder', () => {
 
   it('prints the usage for help and for drop alone', async () => {
     vi.stubEnv('YURIFUL_VAULT', project)
-    for (const argv of [['drop'], ['drop', '--help'], [project, 'drop', '-h']]) expect(await command(argv)).toEqual({ code: 0, out: USAGE, err: '' })
+    for (const argv of [
+      ['--help'], ['-h'], ['drop'], ['drop', '--help'], ['drop', '-h'], [project, 'drop', '-h'], [project, '--help'], [project, 'boards', '--help'], ['drop', 'boards', '-h'],
+      ['drop', 'Studio', '--note', 'x', '--help'], ['drop', 'Studio', '--image', 'a.png', '-h'], [project, 'find', '--title', '-h'],
+    ]) expect(await command(argv)).toEqual({ code: 0, out: USAGE, err: '' })
     for (const word of ['drop <board>', '--image', '--video', '--note-file', 'YURIFUL_VAULT']) expect(USAGE).toContain(word)
   })
 })

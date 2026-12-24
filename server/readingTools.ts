@@ -406,7 +406,7 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'propose_drop',
-    lead: 'Drops images, videos and a note card on a board as one proposal, for example screenshots of what you just built. Give at least one image, video, title or note. Yuriful previews the update, finds room for it and submits it in this call. By default nothing changes until the owner accepts. On agent-created boards with Allow direct edits enabled it applies immediately. For captions, exact placement or other changes use preview_proposal and propose_changes. Needs Yuriful running on the folder. Returns the proposal’s id and each change’s number, or the reasons for refusal.',
+    lead: 'Drops images, videos and a note card on a board as one proposal, for example screenshots of what you just built. Give at least one image, video, title or note. Yuriful previews the update, finds room for it and submits it in this call. By default nothing changes until the owner accepts. On agent-created boards with Allow direct edits enabled it can apply immediately, or waits when a tab is busy with the board. For captions, exact placement or other changes use preview_proposal and propose_changes. Needs Yuriful running on the folder. Returns the proposal’s id and each change’s number, or the reasons for refusal.',
     args: ['board'],
     optional: ['frame', 'images', 'videos', 'title', 'note', 'reason', 'model', 'run'],
     readOnly: false,

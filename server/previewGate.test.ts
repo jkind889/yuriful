@@ -93,6 +93,51 @@ it('retains pictures, warnings and measurements only for the lifetime of their e
   expect(read()).toBeUndefined()
 })
 
+it('keeps a named pass for the submission that gives its name', () => {
+  const gate = createPreviewGate()
+  const key = ['a', 'b', 'r', 'p'] as const
+  const [mine, shared] = [{ warnings: ['Mine'] }, { warnings: ['Shared'] }]
+  gate.grantProposalPass(...key, mine, 'one')
+  expect(gate.hasProposalPass(...key)).toBe(false)
+  gate.grantProposalPass(...key, shared)
+  expect(gate.hasProposalPass(...key, '')).toBe(true)
+  expect(gate.proposalPassArtifacts(...key, 'one')).toBe(mine)
+  expect(gate.proposalPassArtifacts(...key)).toBe(shared)
+  expect(gate.consumeProposalPass(...key, 'two')).toBe(false)
+  expect(gate.consumeProposalPass(...key, 'one')).toBe(true)
+  expect(gate.consumeProposalPass(...key, 'one')).toBe(false)
+  expect(gate.hasProposalPass(...key)).toBe(true)
+  gate.grantProposalPass(...key, mine, 'two')
+  gate.invalidateBoard('b')
+  expect(gate.hasProposalPass(...key, 'two')).toBe(false)
+  expect(gate.hasProposalPass(...key)).toBe(false)
+})
+
+it('takes the name of a pass on the preview, the check and the submission, and never stores it', async () => {
+  const { s, board, preview, submit } = await fixture()
+  const headers = { [AGENT_HEADER]: 'A' }
+  const named = (passId: unknown) => apiRequest(s, 'POST', `/api/boards/${encodeURIComponent(board)}/preview-proposal`, { changes: addition, passId }, headers)
+  const check = (passId?: unknown) => apiRequest(s, 'POST', '/api/preview/check', { board, fingerprint: proposalChangesFingerprint(addition, new Map()), passId }, headers)
+  expect(await preview()).toMatchObject({ status: 200, json: { boardId: s.boardId, rev: s.boardRev } })
+  for (const passId of ['', 'two words', 'x'.repeat(129), 7]) {
+    expect((await named(passId)).status).toBe(400)
+    expect((await check(passId)).status).toBe(400)
+    expect((await submit('A', { ...draft, passId })).status).toBe(400)
+  }
+  for (const passId of ['one', 'two']) expect(await named(passId)).toMatchObject({ status: 200, json: { boardId: s.boardId, rev: s.boardRev } })
+  expect((await check()).json).toEqual(noProposalPass)
+  expect((await check('one')).status).toBe(200)
+  expect((await submit()).json).toEqual(noProposalPass)
+  expect((await submit('A', { ...draft, passId: 'three' })).json).toEqual(noProposalPass)
+  const stored = await submit('A', { ...draft, passId: 'one' })
+  expect(stored.status).toBe(201)
+  expect(stored.text).not.toContain('passId')
+  // The second was drawn before the first waited. Once refused, its pass is spent.
+  expect((await check('two')).status).toBe(200)
+  expect((await submit('A', { ...draft, passId: 'two' })).json).toEqual(waitingChanged)
+  expect((await check('two')).json).toEqual(noProposalPass)
+})
+
 it('requires authenticated successful renders, validates drafts and enforces the draft limit', async () => {
   const renderer = stubPreviewRenderer()
   const draw = vi.spyOn(renderer, 'renderProposal')

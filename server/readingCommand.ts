@@ -207,6 +207,39 @@ type RequestAsked =
 
 const isRequest = (asked: Asked): asked is RequestAsked => ['requests', 'claim', 'answer', 'ask', 'replies'].includes(asked.command)
 
+const DROP_ONCE = ['--frame', '--note', '--note-file', '--title', '--reason', '--agent', '--model', '--run']
+const DROP_FILES = ['--image', '--video']
+
+/** The options of each command that take the word after them as their value. */
+const VALUED = new Map<string, readonly string[]>([
+  ['picture', ['--board', '--width', '--out']],
+  ['propose', ['--reason', '--file']],
+  ['follow-up', ['--reason', '--file']],
+  ['drop', [...DROP_ONCE, ...DROP_FILES]],
+  ['create-board', ['--file']],
+  ['rename-board', ['--title']],
+  ['answer', ['--file']],
+  ['ask', ['--file']],
+  ['describe-image', ['--file']],
+  ['capture', ['--text', '--url', '--image']],
+  ['propose-capture', ['--frame', '--reason']],
+])
+
+/** Whether `drop` stands first, with the folder left out. A command in second place always has the folder before it, also a folder named “drop”. */
+const leavesOutFolder = (argv: readonly string[]) => argv[0] === 'drop' && !(COMMANDS as readonly string[]).includes(argv[1]!)
+
+/** Whether the words ask for the usage. `--help` and `-h` do anywhere but right after an option that takes a value. */
+function asksForHelp(argv: readonly string[]): boolean {
+  const at = leavesOutFolder(argv) ? 0 : 1
+  const valued = VALUED.get(argv[at] ?? '') ?? []
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!
+    if (arg === '--help' || arg === '-h') return true
+    if (i > at && valued.includes(arg)) i++
+  }
+  return false
+}
+
 /** The query of `find`: its words joined with spaces; one that holds a space, and no quote of its own, is put in quotes. */
 const queryOf = (words: readonly string[]) => words.map((w) => (/\s/.test(w) && !/["“”]/.test(w) ? `"${w}"` : w)).join(' ')
 
@@ -258,9 +291,6 @@ function proposeOf(args: readonly string[], command: 'propose' | 'follow-up'): A
   if (file === undefined || file === '') throw new Refusal(`${command} needs --file: a JSON file holding the list of changes.`)
   return { command, board, reason, file }
 }
-
-const DROP_ONCE = ['--frame', '--note', '--note-file', '--title', '--reason', '--agent', '--model', '--run']
-const DROP_FILES = ['--image', '--video']
 
 /** The words after `drop`: its board and options. `--image` and `--video` take every file up to the next option, and can be given again. */
 function dropOf(args: readonly string[]): Asked {
@@ -403,12 +433,12 @@ function imageOf(command: ImageAsked['command'], args: readonly string[]): Image
  * `--frame` and `--reason` for `propose-capture`.
  */
 function stashOf(command: StashAsked['command'], args: readonly string[]): StashAsked {
-  const options: Record<string, readonly string[]> = { stash: [], capture: ['--text', '--url', '--image'], 'sort-stash': [], 'propose-capture': ['--frame', '--reason'] }
+  const options = VALUED.get(command) ?? []
   const names: string[] = []
   const given = new Map<string, string>()
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!
-    if (options[command]!.includes(arg)) {
+    if (options.includes(arg)) {
       const value = args[++i]
       if (value === undefined) throw new Refusal(`${arg} needs a value.`)
       if (given.has(arg)) throw new Refusal(`${command} takes ${arg} once.`)
@@ -618,7 +648,7 @@ function writePicture(image: { data: string; mimeType: string }, out: string | u
  * code to end with; for `mcp`, once its input has ended.
  */
 export async function run(argv: readonly string[], io: Io): Promise<number> {
-  if (argv.length <= 1 || argv.includes('--help') || argv.includes('-h')) {
+  if (argv.length <= 1 || asksForHelp(argv)) {
     io.out(USAGE)
     return 0
   }
@@ -628,8 +658,7 @@ export async function run(argv: readonly string[], io: Io): Promise<number> {
   let asked: Asked
   let folder = given!
   try {
-    // A command in second place always has the folder before it, also a folder named “drop”.
-    if (given === 'drop' && !(COMMANDS as readonly string[]).includes(rest[0]!)) {
+    if (leavesOutFolder(argv)) {
       given = process.env.YURIFUL_VAULT?.trim() ?? ''
       if (given === '') throw new Refusal('Set YURIFUL_VAULT or give the folder before drop.')
       rest = [...argv]
@@ -683,7 +712,7 @@ export async function run(argv: readonly string[], io: Io): Promise<number> {
         : isRequest(asked)
         ? await agentRequest(given!, requestInput(asked), { agent: 'Command line' })
         : asked.command === 'drop'
-        ? await proposeDrop(folder, { ...asked.input, cwd }, { agent: asked.agent ?? 'Command line', ...(asked.run !== undefined && { run: asked.run }) })
+        ? await proposeDrop(folder, { ...asked.input, cwd }, { agent: asked.agent ?? 'Command line', strictAgent: asked.agent !== undefined, ...(asked.run !== undefined && { run: asked.run }) })
         : asked.command === 'proposals'
         ? await listProposals(given!, { ...(asked.board !== undefined && { board: asked.board }), state: asked.all ? 'all' : 'pending' })
         : asked.command === 'rename-board'
