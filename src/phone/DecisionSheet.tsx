@@ -288,7 +288,7 @@ export function DecisionSheet({ decisions, current, onShow, onAnswer, onClose }:
           <div className="decide-meta">
             <p className="decide-byline">
               <span className="decide-byline-main">
-                {shown.agent}
+                {shown.kind === 'proposal' ? (shown.model ?? shown.agent) : shown.agent}
                 {shown.kind === 'proposal' && shown.replaces && ` · ${combinedWords(shown.replaces.length)}`}
               </span>
               {showNav && liveIndex !== -1 && (
@@ -388,17 +388,17 @@ export function DecisionSheet({ decisions, current, onShow, onAnswer, onClose }:
                     <dt>Made from</dt>
                     {shown.contributors.map((from) => (
                       <dd key={from.id}>
-                        {from.agent}
-                        {from.model && ` · ${from.model}`}
+                        {from.model ?? from.agent}
+                        {from.model && from.agent !== from.model && ` · ${from.agent}`}
                         <span className="decide-session" title={from.run}>{from.run.slice(0, 8)}</span>
                       </dd>
                     ))}
                   </>
                 )}
-                {shown.model && (
+                {shown.model && shown.agent !== shown.model && (
                   <>
-                    <dt>Model</dt>
-                    <dd>{shown.model}</dd>
+                    <dt>Client</dt>
+                    <dd>{shown.agent}</dd>
                   </>
                 )}
                 {shown.checks && (

@@ -550,28 +550,28 @@ describe('DecisionSheet', () => {
     const consolidated: PhoneDecision = {
       ...proposal1,
       id: 'p-combined',
-      agent: 'Central Reviewer',
+      agent: 'Claude',
       replaces: ['w1', 'w2', 'w3'],
       model: 'claude-opus-5-6',
       run: 'run-abcdef123456',
       checks: { state: 'passed', at: 100 },
       contributors: [
-        { id: 'w1', agent: 'Luna', model: 'gpt-6.3-astra', run: '111122223333' },
-        { id: 'w2', agent: 'June', run: '444455556666' },
+        { id: 'w1', agent: 'Codex', model: 'gpt-6.3-astra', run: '111122223333' },
+        { id: 'w2', agent: 'Antigravity', run: '444455556666' },
       ],
     }
     renderSheet({ decisions: [consolidated, question1], current: 'p-combined' })
-    expect(host.querySelector('.decide-byline-main')?.textContent).toBe('Central Reviewer · Combined 3 proposals')
+    expect(host.querySelector('.decide-byline-main')?.textContent).toBe('claude-opus-5-6 · Combined 3 proposals')
     expect(host.querySelector('.decide-count-wrap .decide-count')?.textContent).toBe('1 of 2')
     const details = host.querySelector<HTMLDetailsElement>('details.decide-details')
     expect(details).not.toBeNull()
     expect(details!.open).toBe(false)
     expect(details!.querySelector('summary')?.textContent).toBe('Details')
-    expect(details!.textContent).toContain('Luna · gpt-6.3-astra')
+    expect(details!.textContent).toContain('gpt-6.3-astra · Codex')
     expect(details!.textContent).toContain('11112222')
-    expect(details!.textContent).toContain('June')
+    expect(details!.textContent).toContain('Antigravity')
     expect(details!.textContent).toContain('44445555')
-    expect(details!.textContent).toContain('claude-opus-5-6')
+    expect(details!.textContent).toContain('Claude')
     expect(details!.textContent).toContain('Passed')
     expect(details!.textContent).toContain('run-abcd')
 

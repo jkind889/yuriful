@@ -228,15 +228,16 @@ it('says what a combined proposal was made from, and folds away only what is kno
   expect(details()).toBeNull()
   expect(host.textContent).not.toContain('Combined')
   list = [{ ...list[0]!, proposal: {
-    ...proposal, model: 'Opus 5', supersedes: ['a', 'b'],
-    contributors: [{ id: 'a', agent: 'Luna', model: 'Sonnet 5', run: 'run-one-1' }, { id: 'b', agent: 'June', run: 'run-two-2' }],
+    ...proposal, model: 'claude-opus-5-6', supersedes: ['a', 'b'],
+    contributors: [{ id: 'a', agent: 'Codex', model: 'gpt-6.3-astra', run: 'run-one-1' }, { id: 'b', agent: 'Claude', run: 'run-two-2' }],
   } }]
   act(() => root.unmount())
   root = createRoot(host)
   render()
+  expect(host.querySelector('.proposal-author')?.textContent).toBe('claude-opus-5-6')
   expect(host.querySelector('.proposal-combined')?.textContent).toBe('Combined 2 proposals')
   expect(details()!.open).toBe(false)
-  for (const words of ['Luna · Sonnet 5', 'June', 'Opus 5']) expect(details()!.textContent).toContain(words)
+  for (const words of ['gpt-6.3-astra · Codex', 'Claude', 'Codex']) expect(details()!.textContent).toContain(words)
   expect(details()!.textContent).not.toContain('Passed')
   expect(details()!.textContent).not.toContain('nknown')
   key(details()!.querySelector('summary')!, ' ')

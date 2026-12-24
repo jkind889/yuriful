@@ -166,7 +166,7 @@ export function Conversation({ card, view, save, disabled, openProposal, openVer
             const d = { ArrowLeft: [-1,0], ArrowRight: [1,0], ArrowUp: [0,-1], ArrowDown: [0,1] }[e.key]
             if (d) { e.preventDefault(); void commit({ action:'move', id, version, x: card.x + d[0]! * 12, y: card.y + d[1]! * 12 }) }
           }}>
-          <span aria-hidden="true">⠿</span> {question ? question.agent : answer ? 'Answered' : card.claimed ? 'Claimed by ' + card.claimed : 'Open request'}
+          <span aria-hidden="true">⠿</span> {question ? (question.model ?? question.agent) : answer ? 'Answered' : card.claimed ? 'Claimed by ' + card.claimed : 'Open request'}
         </button>
         <button type="button" className="text-btn" disabled={blocked} aria-label="Delete request" onClick={() => setConfirm(true)}>×</button>
       </div>
@@ -177,7 +177,7 @@ export function Conversation({ card, view, save, disabled, openProposal, openVer
           <div className="request-options">{question.choices.map(choice => <button type="button" key={choice} disabled={blocked}
             onClick={() => void commit({action:'choose', id, version, choice})}>{choice}</button>)}</div>)}
         {answer && <div className="request-response">
-          <small>{answer.agent} · <time dateTime={new Date(answer.at).toISOString()}>{when(answer.at)}</time></small>
+          <small>{answer.model ?? answer.agent} · <time dateTime={new Date(answer.at).toISOString()}>{when(answer.at)}</time></small>
           <p>{answer.words}</p>
           {answer.arrangements && (pending
             ? <button className="text-btn" onClick={() => openVersions(answer.arrangements!)}>Compare arrangements</button>

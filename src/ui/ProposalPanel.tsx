@@ -189,7 +189,7 @@ export function ProposalPanel({ editor, state, id, onClose, openVersions, boardF
             return (
               <section key={pid} className="proposal" data-proposal={pid} data-key={pid}>
                 <div className="proposal-head">
-                  <span className="proposal-author">{p.proposal.author.name}</span>
+                  <span className="proposal-author">{p.proposal.model ?? p.proposal.author.name}</span>
                   {openVersions && <button className="text-btn view-version" onClick={() => openVersions([pid])}>View version</button>}
                   <time className="proposal-time" dateTime={new Date(p.proposal.at).toISOString()}>
                     {timeOf(p.proposal.at)}
@@ -260,8 +260,9 @@ export function ProposalPanel({ editor, state, id, onClose, openVersions, boardF
 
 /** Where a proposal comes from, folded. Left out when nothing beyond its author is known; what is unknown is left out too. */
 function Provenance({ proposal }: { proposal: ListedProposal }) {
-  const { model, checks, contributors, run } = proposal
+  const { author, model, checks, contributors, run } = proposal
   if (!model && !checks && !contributors) return null
+  const client = model && author.name !== model ? author.name : null
   return (
     <details className="proposal-details">
       <summary data-ctl="details">Details</summary>
@@ -271,17 +272,17 @@ function Provenance({ proposal }: { proposal: ListedProposal }) {
             <dt>Made from</dt>
             {contributors.map((from) => (
               <dd key={from.id}>
-                {from.agent}
-                {from.model && ` · ${from.model}`}
+                {from.model ?? from.agent}
+                {from.model && from.agent !== from.model && ` · ${from.agent}`}
                 <Session run={from.run} />
               </dd>
             ))}
           </>
         )}
-        {model && (
+        {client && (
           <>
-            <dt>Model</dt>
-            <dd>{model}</dd>
+            <dt>Client</dt>
+            <dd>{client}</dd>
           </>
         )}
         {checks && (

@@ -762,11 +762,11 @@ An agent reads the proposals with `list_proposals` and `"review": true`. It then
 {
   "board": "Blonde review",
   "reason": "One spread from both ideas",
-  "supersedes": ["<id of Luna’s>", "<id of June’s>"],
+  "supersedes": ["<id of Codex’s>", "<id of Claude’s>"],
   "changes": [
     { "kind": "add-frame", "name": "spread", "title": "Spread", "left": 1200, "top": 80, "width": 900, "height": 600 },
-    { "kind": "reuse", "proposal": "<id of Luna’s>", "n": 2, "place": { "in": "#spread" } },
-    { "kind": "reuse", "proposal": "<id of June’s>", "n": 1, "place": { "in": "#spread" } }
+    { "kind": "reuse", "proposal": "<id of Codex’s>", "n": 2, "place": { "in": "#spread" } },
+    { "kind": "reuse", "proposal": "<id of Claude’s>", "n": 1, "place": { "in": "#spread" } }
   ]
 }
 ```

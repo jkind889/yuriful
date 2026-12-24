@@ -26,12 +26,12 @@ test('two agents’ ideas stand apart, answer one request, and become one combin
     await expect(page.locator('.request-card')).toHaveCount(1)
     const request = (await page.locator('.request-card').getAttribute('data-request'))!
 
-    const suggest = async (agent: string, words: string) => idIn(await tool('propose_changes', {
-      board, reason: `${agent}’s idea`, request, model: `${agent} model`, changes: [{ kind: 'add-text', words, place: { in: 'Samples' } }],
+    const suggest = async (agent: string, model: string, words: string) => idIn(await tool('propose_changes', {
+      board, reason: `${model}’s idea`, request, model, changes: [{ kind: 'add-text', words, place: { in: 'Samples' } }],
     }, agent))
-    const luna = await suggest('Luna', 'Warm and rough')
+    const codex = await suggest('Codex', 'gpt-6.3-astra', 'Warm and rough')
     await expect(page.locator('.request-card').getByRole('button', { name: 'View proposal', exact: true })).toBeVisible()
-    const june = await suggest('June', 'Cool and smooth')
+    const claude = await suggest('Claude', 'claude-opus-5-6', 'Cool and smooth')
     const marks = page.locator('.pending-layer [data-proposal][data-n="1"]')
     await expect(marks).toHaveCount(2)
     const [a, b] = await Promise.all([marks.nth(0).boundingBox(), marks.nth(1).boundingBox()])
@@ -49,14 +49,14 @@ test('two agents’ ideas stand apart, answer one request, and become one combin
     await expect(panel.locator('.proposal-combined')).toHaveCount(0)
 
     await tool('propose_changes', {
-      board, reason: 'Both tones, side by side', supersedes: [luna, june],
-      changes: [{ kind: 'reuse', proposal: luna, n: 1, name: 'warm' }, { kind: 'reuse', proposal: june, n: 1, place: { below: '#warm' } }],
+      board, reason: 'Both tones, side by side', supersedes: [codex, claude],
+      changes: [{ kind: 'reuse', proposal: codex, n: 1, name: 'warm' }, { kind: 'reuse', proposal: claude, n: 1, place: { below: '#warm' } }],
     })
     await expect(panel.locator('.proposal')).toHaveCount(1)
     await expect(panel.locator('.proposal-combined')).toHaveText('Combined 2 proposals')
-    await expect(panel.getByText('Luna · Luna model')).toBeHidden()
+    await expect(panel.getByText('gpt-6.3-astra · Codex')).toBeHidden()
     await panel.getByText('Details', { exact: true }).click()
-    await expect(panel.getByText('Luna · Luna model')).toBeVisible()
+    await expect(panel.getByText('gpt-6.3-astra · Codex')).toBeVisible()
     await expect(marks).toHaveCount(1)
 
     await panel.getByRole('button', { name: 'Accept all' }).click()

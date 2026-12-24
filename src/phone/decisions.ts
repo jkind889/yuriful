@@ -85,7 +85,7 @@ export function openQuestionsFrom(cards: readonly RequestCard[]): PhoneQuestion[
   return open.map((card) => ({
     kind: 'question',
     id: card.id,
-    agent: card.question.agent,
+    agent: card.question.model ?? card.question.agent,
     words: card.words,
     choices: [...card.question.choices],
   }))
