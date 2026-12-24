@@ -124,7 +124,7 @@ export async function createAgentBoard(folder: string, given: BoardRequest, who:
     const ready = await outlineImages(frames, who, false)
     if (ready.length) {
       const hashes = new Map(ready.map(({ source, image }) => [source, sha256Hex(image.bytes)]))
-      await checkBeforeUpload(running, who.agent, boardDraftFingerprint(given.outline, given.style, hashes))
+      await checkBeforeUpload(running, who, boardDraftFingerprint(given.outline, given.style, hashes))
     }
     const images: Record<string, DraftImage> = Object.create(null)
     for (const { source, image, description } of ready) {

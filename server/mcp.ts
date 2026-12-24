@@ -50,8 +50,8 @@ export function toolSession(folder: string, remote: boolean, takeVideo?: TakeVid
     return { tools: tools.map((t) => ({ ...t, inputSchema: { ...t.inputSchema } })) }
   })
   server.setRequestHandler(CallToolRequestSchema, (request) => {
-    const uploads = remote ? macImages(request.params._meta?.['yuriful/images']) : undefined
-    const call = callTool(folder, request.params.name, request.params.arguments, { agent: agent ?? 'Agent', run, ...(remote && { remote, uploads, takeVideo }) }).then(({ text, isError, image, pins, stills }) => ({
+    const readUploads = () => macImages(request.params._meta?.['yuriful/images'])
+    const call = callTool(folder, request.params.name, request.params.arguments, { agent: agent ?? 'Agent', run, ...(remote && { remote, readUploads, takeVideo }) }).then(({ text, isError, image, pins, stills }) => ({
       content: [{ type: 'text' as const, text }, ...(image ? [{ type: 'image' as const, data: image.data, mimeType: image.mimeType }] : []),
         ...(stills ?? []).flatMap(still => [
           { type: 'text' as const, text: still.label },

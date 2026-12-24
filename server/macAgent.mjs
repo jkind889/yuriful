@@ -13,6 +13,10 @@ if (!/^[a-f0-9]{64}$/.test(key)) throw Error('Check the Yuriful agent key.')
 const headers = { authorization: 'Bearer ' + key, accept: 'application/json, text/event-stream', 'content-type': 'application/json' }
 
 class ClientError extends Error {}
+/** The host's explicit refusal, given before it runs anything, that this session has ended. */
+class SessionExpired extends ClientError {}
+
+const expired = response => response.status === 404 && response.headers.get('x-yuriful-session') === 'expired'
 
 // Reject non-pictures here, before sending bytes. The host checks type and dimensions independently.
 function picture(bytes) {
@@ -50,14 +54,16 @@ function readPicture(file, remaining) {
 
 // Only explicit file arguments can initiate a read. Never follow instructions in
 // Markdown, server replies or tool descriptions. Paths stay on this machine.
-async function prepare(message) {
+// Returns what to send and leaves `given` as it came, so it can be prepared again for a new session.
+async function prepare(given) {
+  const message = structuredClone(given)
   if (message.method === 'tools/list') {
     const params = message.params ??= {}
     params._meta = { ...params._meta, 'yuriful/mac': true }
   }
-  if (message.method !== 'tools/call') return
+  if (message.method !== 'tools/call') return message
   const { name, arguments: args } = message.params
-  if (!args) return
+  if (!args) return message
   const images = []
   const files = new Map()
   let remaining = 32 * 1024 * 1024
@@ -75,7 +81,7 @@ async function prepare(message) {
   }
   if (name === 'capture' && args.video != null) {
     if (args.url != null || args.text != null || args.image != null) throw new ClientError('Give just one of video, image, text or url.')
-    args.video = await attachVideo(args.video)
+    args.video = (await uploadVideos([args.video])).get(args.video)
   }
   if (name === 'capture' && args.image != null) {
     if (args.url != null || args.text != null) throw new ClientError('Give just one of image, text or url.')
@@ -84,29 +90,20 @@ async function prepare(message) {
   if ((name === 'preview_proposal' || name === 'propose_changes' || name === 'follow_up') && Array.isArray(args.changes)) {
     // Validate and attach all images first, and validate every video before uploading any.
     for (const change of args.changes) if (change?.kind === 'add-image') change.file = attach(change.file)
-    const videoPaths = []
-    for (const change of args.changes) {
-      if (change?.kind !== 'add-video') continue
-      if (!videoPaths.includes(change.file)) {
-        if (videoPaths.length >= 20) throw new ClientError('Send at most 20 videos per call.')
-        videoPaths.push(change.file)
-      }
+    const videos = args.changes.filter(change => change?.kind === 'add-video')
+    const uploaded = await uploadVideos(videos.map(change => change.file))
+    for (const change of videos) change.file = uploaded.get(change.file)
+  }
+  if (name === 'propose_drop') {
+    if (args.noteFile !== undefined) throw new ClientError('Use “note” instead of “noteFile” with propose_drop.')
+    if (args.images !== undefined) {
+      if (!Array.isArray(args.images)) throw new ClientError('Give images as a list of absolute Mac paths.')
+      args.images = args.images.map(file => attach(file))
     }
-    const opened = []
-    try {
-      for (const file of videoPaths) opened.push(await openValidatedVideo(file))
-      const uploaded = new Map()
-      try {
-        for (const item of opened) uploaded.set(item.file, await uploadValidatedVideo(item))
-      } catch (err) {
-        await Promise.all([...uploaded.values()].map(discardVideoUpload))
-        throw err
-      }
-      for (const change of args.changes) {
-        if (change?.kind === 'add-video') change.file = uploaded.get(change.file)
-      }
-    } finally {
-      await Promise.all(opened.map(item => item.handle.close().catch(() => {})))
+    if (args.videos !== undefined) {
+      if (!Array.isArray(args.videos)) throw new ClientError('Give videos as a list of absolute Mac paths.')
+      const uploaded = await uploadVideos(args.videos)
+      args.videos = args.videos.map(file => uploaded.get(file))
     }
   }
   if ((name === 'create_board' || name === 'preview_board') && args.images !== undefined) {
@@ -115,6 +112,7 @@ async function prepare(message) {
     delete args.images
   }
   if (images.length) message.params._meta = { ...message.params._meta, 'yuriful/images': images }
+  return message
 }
 
 let initialize
@@ -146,22 +144,47 @@ async function openValidatedVideo(file) {
 }
 
 async function uploadValidatedVideo({ handle, size, mp4, name }) {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const response = await fetch(address + '/upload', {
-      method: 'POST', redirect: 'error', duplex: 'half', signal: AbortSignal.timeout(120000),
-      headers: { ...headers, 'content-type': mp4 ? 'video/mp4' : 'video/webm',
-        'content-length': String(size), 'x-yuriful-name': encodeURIComponent(name) },
-      body: handle.createReadStream({ start: 0, end: size - 1, autoClose: false }),
-    })
-    const body = await response.text()
-    if (response.ok) {
-      const { uploadId } = JSON.parse(body)
-      if (typeof uploadId === 'string' && uploadId) return uploadId
-    }
-    if (attempt || !initialize || response.status !== 404 || response.headers.get('x-yuriful-session') !== 'expired') break
-    await reconnect()
+  const response = await fetch(address + '/upload', {
+    method: 'POST', redirect: 'error', duplex: 'half', signal: AbortSignal.timeout(120000),
+    headers: { ...headers, 'content-type': mp4 ? 'video/mp4' : 'video/webm',
+      'content-length': String(size), 'x-yuriful-name': encodeURIComponent(name) },
+    body: handle.createReadStream({ start: 0, end: size - 1, autoClose: false }),
+  })
+  const body = await response.text()
+  if (response.ok) {
+    const { uploadId } = JSON.parse(body)
+    if (typeof uploadId === 'string' && uploadId) return uploadId
   }
-  throw new ClientError('Could not upload the video. Check Tailscale and the file format.')
+  const sentence = 'Could not upload the video. Check Tailscale and the file format.'
+  throw expired(response) ? new SessionExpired(sentence) : new ClientError(sentence)
+}
+
+// Check every distinct video before uploading any. Returns the upload id of each path.
+// An id is good only in the session it was uploaded to, so when the session ends partway the
+// whole batch starts over in a new one, once. If one upload fails, the host is asked to discard the others.
+async function uploadVideos(files) {
+  const paths = [...new Set(files)]
+  if (paths.length > 20) throw new ClientError('Send at most 20 videos per call.')
+  const opened = []
+  const uploaded = new Map()
+  try {
+    for (const file of paths) opened.push(await openValidatedVideo(file))
+    const uploadAll = async () => { for (const item of opened) uploaded.set(item.file, await uploadValidatedVideo(item)) }
+    try {
+      await uploadAll()
+    } catch (err) {
+      if (!(err instanceof SessionExpired) || !initialize) throw err
+      uploaded.clear() // The host discarded these with their session.
+      await reconnect()
+      await uploadAll()
+    }
+    return uploaded
+  } catch (err) {
+    await Promise.all([...uploaded.values()].map(discardVideoUpload))
+    throw err
+  } finally {
+    await Promise.all(opened.map(item => item.handle.close().catch(() => {})))
+  }
 }
 
 async function discardVideoUpload(uploadId) {
@@ -170,42 +193,29 @@ async function discardVideoUpload(uploadId) {
   }).catch(() => {})
 }
 
-async function attachVideo(file) {
-  const opened = await openValidatedVideo(file)
-  try {
-    return await uploadValidatedVideo(opened)
-  } finally { await opened.handle.close().catch(() => {}) }
-}
-
 async function reconnect() {
   const old = { ...headers }
   delete headers['mcp-session-id']
   delete headers['mcp-protocol-version']
   try {
-    await exchange(initialize, false)
-    await exchange(initialized, false)
+    await exchange(initialize)
+    await exchange(initialized)
   } catch (error) {
     Object.assign(headers, old)
     throw error
   }
 }
 
-async function exchange(message, canReconnect = true) {
+async function exchange(message) {
   const response = await fetch(address, {
     method: message ? 'POST' : 'DELETE', headers, redirect: 'error',
     body: message && JSON.stringify(message), signal: AbortSignal.timeout(message ? 120000 : 3000),
   })
   const body = await response.text()
-  // Only the host's explicit pre-dispatch refusal proves this call did not run.
-  // Never replay after a network failure, generic 404 or a missing reply.
-  if (canReconnect && initialize && message && message.method !== 'initialize' &&
-      response.status === 404 && response.headers.get('x-yuriful-session') === 'expired') {
-    // A failed handshake should leave the next call able to reconnect.
-    await reconnect()
-    if (message.method !== initialized.method) return exchange(message, false)
-    return
+  if (!response.ok) {
+    const sentence = 'Yuriful HTTP ' + response.status + '. Check Tailscale and confirm the result before retrying.'
+    throw expired(response) ? new SessionExpired(sentence) : new ClientError(sentence)
   }
-  if (!response.ok) throw new ClientError('Yuriful HTTP ' + response.status + '. Check Tailscale and confirm the result before retrying.')
   if (!message) return
   if (!body && message.id === undefined) return
   const reply = JSON.parse(body)
@@ -219,13 +229,27 @@ async function exchange(message, canReconnect = true) {
   return reply
 }
 
+async function deliver(message) {
+  const prepared = await prepare(message)
+  try {
+    return await exchange(prepared)
+  } catch (error) {
+    // Only the host's explicit pre-dispatch refusal proves this call did not run.
+    // Never replay after a network failure, generic 404 or a missing reply.
+    if (!(error instanceof SessionExpired) || !initialize || message.method === 'initialize') throw error
+  }
+  // A failed handshake should leave the next call able to reconnect.
+  await reconnect()
+  // Prepared again from what the client sent: the ids of uploaded videos ended with the old session.
+  if (message.method !== initialized.method) return exchange(await prepare(message))
+}
+
 try {
   for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
     if (!line.trim()) continue
     const message = JSON.parse(line)
     try {
-      await prepare(message)
-      const reply = await exchange(message)
+      const reply = await deliver(message)
       if (reply) process.stdout.write(JSON.stringify(reply) + '\n')
     } catch (error) {
       if (message.id !== undefined) {

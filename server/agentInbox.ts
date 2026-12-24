@@ -221,7 +221,7 @@ async function localVideo(file: string): Promise<VideoUpload> {
  * throws: a refusal is one sentence. `context.agent` names the caller to the server, as the other agent
  * calls do.
  */
-export async function agentInbox(folder: string, input: InboxInput, context: Proposer & { takeVideo?: TakeVideo } = {}): Promise<LiveAnswer> {
+export async function agentInbox(folder: string, input: InboxInput, context: Proposer = {}): Promise<LiveAnswer> {
   try {
     const root = checkFolder(folder)
     const body = 'video' in input ? null : bodyOf(input, context)
@@ -230,12 +230,15 @@ export async function agentInbox(folder: string, input: InboxInput, context: Pro
     const agent = context.agent ?? 'Agent'
     let response
     if ('video' in input) {
-      const upload = context.remote ? context.takeVideo?.(input.video) : await localVideo(input.video)
+      const upload = context.remote ? context.videoUploads?.get(input.video) : await localVideo(input.video)
       if (!upload) throw new InboxRefusal('Remote capture requires a video attached by the Mac client.')
       try {
         const stream = upload.handle.createReadStream({ start: 0, autoClose: false })
         response = await sendVideo(running, stream, upload.type, upload.name, agent)
-      } finally { await upload.dispose() }
+      } finally {
+        // An attached video belongs to the call, which disposes of it.
+        if (!context.remote) await upload.dispose()
+      }
     } else response = await ask(running, 'POST', '/api/stash', JSON.stringify(body), 'application/json', agent)
     const json = response?.json
     if (!json) throw new InboxRefusal('Check that Yuriful is still running.')
