@@ -84,29 +84,19 @@ async function prepare(message) {
   if ((name === 'preview_proposal' || name === 'propose_changes' || name === 'follow_up') && Array.isArray(args.changes)) {
     // Validate and attach all images first, and validate every video before uploading any.
     for (const change of args.changes) if (change?.kind === 'add-image') change.file = attach(change.file)
-    const videoPaths = []
-    for (const change of args.changes) {
-      if (change?.kind !== 'add-video') continue
-      if (!videoPaths.includes(change.file)) {
-        if (videoPaths.length >= 20) throw new ClientError('Send at most 20 videos per call.')
-        videoPaths.push(change.file)
-      }
+    const videos = args.changes.filter(change => change?.kind === 'add-video')
+    const uploaded = await uploadVideos(videos.map(change => change.file))
+    for (const change of videos) change.file = uploaded.get(change.file)
+  }
+  if (name === 'propose_drop') {
+    if (args.images !== undefined) {
+      if (!Array.isArray(args.images)) throw new ClientError('Give images as a list of absolute Mac paths.')
+      args.images = args.images.map(file => attach(file))
     }
-    const opened = []
-    try {
-      for (const file of videoPaths) opened.push(await openValidatedVideo(file))
-      const uploaded = new Map()
-      try {
-        for (const item of opened) uploaded.set(item.file, await uploadValidatedVideo(item))
-      } catch (err) {
-        await Promise.all([...uploaded.values()].map(discardVideoUpload))
-        throw err
-      }
-      for (const change of args.changes) {
-        if (change?.kind === 'add-video') change.file = uploaded.get(change.file)
-      }
-    } finally {
-      await Promise.all(opened.map(item => item.handle.close().catch(() => {})))
+    if (args.videos !== undefined) {
+      if (!Array.isArray(args.videos)) throw new ClientError('Give videos as a list of absolute Mac paths.')
+      const uploaded = await uploadVideos(args.videos)
+      args.videos = args.videos.map(file => uploaded.get(file))
     }
   }
   if ((name === 'create_board' || name === 'preview_board') && args.images !== undefined) {
@@ -162,6 +152,25 @@ async function uploadValidatedVideo({ handle, size, mp4, name }) {
     await reconnect()
   }
   throw new ClientError('Could not upload the video. Check Tailscale and the file format.')
+}
+
+// Check every distinct video before uploading any. Returns the upload id of each path.
+// If one upload fails, the host is asked to discard the others.
+async function uploadVideos(files) {
+  const paths = [...new Set(files)]
+  if (paths.length > 20) throw new ClientError('Send at most 20 videos per call.')
+  const opened = []
+  const uploaded = new Map()
+  try {
+    for (const file of paths) opened.push(await openValidatedVideo(file))
+    for (const item of opened) uploaded.set(item.file, await uploadValidatedVideo(item))
+    return uploaded
+  } catch (err) {
+    await Promise.all([...uploaded.values()].map(discardVideoUpload))
+    throw err
+  } finally {
+    await Promise.all(opened.map(item => item.handle.close().catch(() => {})))
+  }
 }
 
 async function discardVideoUpload(uploadId) {

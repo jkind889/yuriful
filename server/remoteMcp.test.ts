@@ -1,10 +1,13 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
+import fs from 'node:fs'
 import type { AddressInfo } from 'node:net'
-import { expect, it } from 'vitest'
+import path from 'node:path'
+import { expect, it, vi } from 'vitest'
+import { findImageFile } from '../src/model/vaultNames.ts'
 import { macEditor } from './macEditor.ts'
 import { createRemoteMcp } from './remoteMcp.ts'
-import { sendHttp, startProposalServer } from './proposals.testkit.ts'
+import { makePng, proposalsDirOf, readStoredProposals, sendHttp, startProposalServer } from './proposals.testkit.ts'
 import { mp4, videoBoard, webm } from './video.testkit.ts'
 import { TOOLS } from './readingTools.ts'
 
@@ -54,8 +57,7 @@ it('requires both the Mac and agent credential for the whole session and refuses
     expect((await rpc('tools/list', {}, { authorization: 'Bearer ' + vault.vault.token })).status).toBe(401)
     expect((await rpc('tools/list', {}, { 'x-forwarded-for': '100.64.1.3' })).status).toBe(403)
     const tools = await rpc('tools/list')
-    const remote = TOOLS.map(({ name }) => ({ name })).filter(({ name }) => name !== 'propose_drop')
-    expect(remote).toHaveLength(TOOLS.length - 1)
+    const remote = TOOLS.map(({ name }) => ({ name }))
     expect(tools.json?.result).toMatchObject({ tools: remote })
     expect((await rpc('tools/list', { _meta: { 'yuriful/mac': true } })).json?.result).toMatchObject({ tools: remote })
     expect(tools.text).not.toMatch(/add-image|file on this computer|text, url, image or video/)
@@ -86,14 +88,8 @@ it('requires both the Mac and agent credential for the whole session and refuses
     expect((await call('list_boards')).text).toContain(board)
     const request = { board, reason: 'A study', changes: [{ kind: 'add-image', file: 'local.png' }] }
     for (const name of ['preview_proposal', 'propose_changes', 'follow_up']) expect((await call(name, request)).text).toContain('Remote proposals')
-    // A client can still name a tool it was never offered.
-    for (const args of [{ board, images: ['local.png'] }, { board, note: 'Hi' }, {}]) {
-      const drop = await call('propose_drop', args)
-      expect(drop.json?.result).toMatchObject({ isError: true })
-      expect(drop.text).toContain('propose_drop is only available locally on the host computer.')
-    }
     expect((await call('list_proposals', { board })).text).toContain('No proposal is waiting')
-    expect((await call('no_such_tool')).text).not.toContain('propose_drop')
+    expect((await call('no_such_tool')).text).toContain('Yuriful has no tool named')
     expect((await call('capture', { image: 'local.png' })).text).toContain('Remote capture')
     expect((await call('capture')).text).toContain('either “text” or “url”')
     expect((await call('preview_board', { outline: '## One\n![pic](local.png)' })).text).toContain('Remote outlines')
@@ -111,6 +107,108 @@ it('requires both the Mac and agent credential for the whole session and refuses
     expect((await sendHttp(port, 'DELETE', '/mcp', headers)).status).toBe(200)
     expect((await rpc('tools/list')).status).toBe(404)
   } finally {
+    await mcp.close()
+    server.close()
+    await vault.close()
+  }
+})
+
+it('takes a drop with what a Mac attached, and words alone from any other client', async () => {
+  const token = randomBytes(32).toString('hex')
+  const vault = await startProposalServer({ previewGate: true })
+  const mcp = createRemoteMcp(vault.dir, createHash('sha256').update(token).digest('hex'))
+  const server = macEditor(vault.dir, access, new Map(), mcp)
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const port = (server.address() as AddressInfo).port
+  const headers: Record<string, string> = {
+    ...identity, authorization: 'Bearer ' + token, accept: 'application/json, text/event-stream', 'content-type': 'application/json',
+  }
+  let id = 0
+  const rpc = (method: string, params = {}) => sendHttp(port, 'POST', '/mcp', headers,
+    JSON.stringify({ jsonrpc: '2.0', ...(method.startsWith('notifications/') ? {} : { id: ++id }), method, params }))
+  const drop = (args: object, images?: readonly object[]) => rpc('tools/call', {
+    name: 'propose_drop', arguments: { board: vault.boardFile, ...args }, ...(images && { _meta: { 'yuriful/images': images } }),
+  })
+  const upload = async () => (await sendHttp(port, 'POST', '/mcp/upload', { ...headers, 'content-type': 'video/mp4', 'x-yuriful-name': 'Surf.mp4' }, mp4)).json?.uploadId as string
+  const stored = () => readStoredProposals(vault.dir, vault.boardId)
+  try {
+    const opened = await rpc('initialize', { clientInfo: { name: 'Studio', version: '1' }, capabilities: {}, protocolVersion: '2025-06-18' })
+    headers['mcp-session-id'] = String(opened.headers['mcp-session-id'])
+    await rpc('notifications/initialized')
+
+    type Listed = { tools: { name: string; description: string; inputSchema: { properties: Record<string, { description: string }> } }[] }
+    const offered = async (params = {}) => ((await rpc('tools/list', params)).json?.result as unknown as Listed).tools.find(t => t.name === 'propose_drop')!
+    const bare = await offered()
+    expect(Object.keys(bare.inputSchema.properties)).toContain('note')
+    expect(JSON.stringify(bare)).not.toMatch(/image|video|this computer/i)
+    const mac = await offered({ _meta: { 'yuriful/mac': true } })
+    expect(mac.description).toContain('from this Mac')
+    expect(mac.inputSchema.properties.images!.description).toContain('Absolute Mac image paths')
+    expect(mac.inputSchema.properties.videos!.description).toContain('Absolute Mac paths')
+
+    // Real files inside the vault: the refusal must come from the attachments and not from a failed read.
+    const picture = path.join(vault.dir, 'Forged.png')
+    const clip = path.join(vault.dir, 'Forged.mp4')
+    fs.writeFileSync(picture, makePng(12, 12))
+    fs.writeFileSync(clip, mp4)
+    const reads = [vi.spyOn(fs.promises, 'open'), vi.spyOn(fs, 'readFileSync'), vi.spyOn(fs, 'openSync')]
+    const attached = [{ name: 'Study.png', base64: makePng(44, 22).toString('base64') }]
+    for (const [args, images, sentence] of [
+      [{ images: [picture] }, undefined, 'require an attached image'],
+      [{ images: ['mac-1'] }, undefined, 'require an attached image'],
+      [{ images: ['mac-1', picture] }, attached, 'require an attached image'],
+      [{ videos: [clip] }, undefined, 'require a video attached'],
+      [{ images: ['mac-1'], videos: [clip] }, attached, 'require a video attached'],
+    ] as const) {
+      const refused = await drop({ title: 'Forged', ...args }, images)
+      expect(refused.json?.result).toMatchObject({ isError: true })
+      expect(refused.text).toContain(sentence)
+    }
+    for (const spy of reads) {
+      for (const [given] of spy.mock.calls) expect(String(given)).not.toContain('Forged')
+      spy.mockRestore()
+    }
+    expect(stored()).toEqual([])
+
+    const card = await drop({ title: 'Toolbar', note: 'It *wraps*.' })
+    expect(card.json?.result, card.text).toMatchObject({ isError: false })
+    expect(stored()).toMatchObject([{ author: { name: 'Studio' }, items: [{ kind: 'add-text', words: '## Toolbar\n\nIt *wraps*.' }] }])
+
+    const uploadId = await upload()
+    const sent = await drop({
+      title: 'Motion', note: 'Watch the light.', frame: 'Sleeves', reason: 'Check the surf', model: 'Opus', run: 'mac-run', images: ['mac-1'], videos: [uploadId],
+    }, attached)
+    expect(sent.json?.result, sent.text).toMatchObject({ isError: false })
+    const proposal = stored().find(p => p.run === 'mac-run')!
+    expect(proposal).toMatchObject({
+      author: { name: 'Studio' }, reason: 'Check the surf', model: 'Opus',
+      items: [
+        { kind: 'add-text', words: '## Motion\n\nWatch the light.', place: { in: 'f-sleeves' } },
+        { kind: 'add-image', sourceWidth: 44, sourceHeight: 22 },
+        { kind: 'add-video', posterAsset: expect.any(String), keyframeAssets: [expect.any(String)] },
+      ],
+    })
+    const assets = path.join(vault.dir, 'assets')
+    const bytesOf = (asset: string) => fs.readFileSync(path.join(assets, findImageFile(asset, fs.readdirSync(assets))!))
+    const [, image, video] = proposal.items
+    if (image?.kind !== 'add-image' || video?.kind !== 'add-video') throw Error('Expected an image and a video.')
+    expect(bytesOf(image.asset).equals(makePng(44, 22))).toBe(true)
+    expect(bytesOf(video.asset).equals(mp4)).toBe(true)
+    expect(bytesOf(video.posterAsset).equals(makePng(32, 18))).toBe(true)
+    expect(bytesOf(video.keyframeAssets![0]!).equals(makePng(16, 9))).toBe(true)
+    for (const view of ['overview', 'close']) {
+      expect(fs.readFileSync(path.join(proposalsDirOf(vault.dir, vault.boardId), `${proposal.id}.${view}.png`)).toString('latin1', 1, 4)).toBe('PNG')
+    }
+
+    // An upload is good for one call, also when that call is refused.
+    expect((await drop({ videos: [uploadId] })).text).toContain('require a video attached')
+    const spent = await upload()
+    expect((await drop({ videos: [spent], frame: 'Nowhere' })).json?.result).toMatchObject({ isError: true })
+    expect((await drop({ videos: [spent] })).text).toContain('require a video attached')
+    expect(stored()).toHaveLength(2)
+  } finally {
+    vi.restoreAllMocks()
     await mcp.close()
     server.close()
     await vault.close()

@@ -13,9 +13,11 @@ import { makeSizer } from '../src/model/proposals/proposals.testkit.ts'
 import { makeFrame } from '../src/model/reading/reading.testkit.ts'
 import { boxOf as docBoxOf } from '../src/model/sizes.ts'
 import { findImageFile } from '../src/model/vaultNames.ts'
-import { DROP_LOCAL_ONLY, dropChanges, proposeDrop, type DropInput } from './agentDrop.ts'
-import type { Proposer } from './agentProposals.ts'
+import { dropChanges, proposeDrop, type DropInput } from './agentDrop.ts'
+import type { VideoUpload } from './agentInbox.ts'
+import { IMAGE_NOT_ATTACHED, VIDEO_NOT_ATTACHED, type Proposer } from './agentProposals.ts'
 import { macEditor, type Role } from './macEditor.ts'
+import { macImages } from './macImages.ts'
 import { apiRequest, makePng, makeSecondDoc, proposalsDirOf, readStoredProposals, saveUpdatedBoard, sendHttp, startProposalServer, stubPreviewRenderer, type ProposalServer } from './proposals.testkit.ts'
 import { callTool } from './readingTools.ts'
 import { removeDir, tempDir, wholeSave } from './testing.ts'
@@ -103,6 +105,13 @@ describe('dropChanges', () => {
     expect(dropChanges({ board: 'B', noteFile: 'n.md' }, 'From the file')[0]).toMatchObject({ words: 'From the file' })
   })
 
+  it('leaves the names of a remote caller’s attachments as they are', () => {
+    expect(dropChanges({ board: 'B', cwd, images: ['mac-1'], videos: ['upload-1'] }, undefined, true)).toStrictEqual([
+      { kind: 'add-image', file: 'mac-1' },
+      { kind: 'add-video', file: 'upload-1' },
+    ])
+  })
+
   it('takes only a title that reads as a heading', () => {
     for (const title of ['C# port', '#12 done', '1. First', 'Fix `npm run x`', 'x'.repeat(200)]) expect(card({ title })).toMatchObject({ words: `## ${title}` })
     for (const title of ['', '  ', 'two\nlines', 'x'.repeat(201)]) expect(() => card({ title }), title).toThrow('Give the title in one line of up to 200 characters.')
@@ -184,7 +193,7 @@ describe('proposeDrop', () => {
       [{ ...image, frame: 'Nowhere' }, 'Nowhere'],
       ...[' ', 'a'.repeat(41), 'café', 'Worker—1', 'Worker  1', 'Worker\t1', 'Worker\u00071'].map((agent): [Partial<DropInput>, string, Proposer] => [image, AGENT_NAME, { agent, strictAgent: true }]),
       [image, 'A run is named by up to 128 letters, digits, “_” and “-”.', { run: 'my run' }],
-      [image, DROP_LOCAL_ONLY, { remote: true }],
+      [image, IMAGE_NOT_ATTACHED, { remote: true }],
     ]
     for (const [input, sentence, who] of cases) {
       const answer = await drop(input, who)
@@ -201,8 +210,8 @@ describe('proposeDrop', () => {
     expect(await drop({ note: 'x' })).toEqual({ ok: false, sentence: 'Start Yuriful on this folder to drop an update.' })
   })
 
-  it('refuses a remote caller before it looks at the folder', async () => {
-    expect(await proposeDrop('Z:/nowhere', { board: 'B' }, { remote: true })).toEqual({ ok: false, sentence: DROP_LOCAL_ONLY })
+  it('refuses a remote caller’s note file before it looks at the folder', async () => {
+    expect(await proposeDrop('Z:/nowhere', { board: 'B', noteFile: 'NOTES.md' }, { remote: true })).toEqual({ ok: false, sentence: 'Remote drops cannot read files on the host computer.' })
   })
 
   it('keeps drops sent at the same moment clear of each other', async () => {
@@ -644,6 +653,101 @@ describe('proposeDrop: what it holds fast', () => {
   })
 })
 
+describe('proposeDrop for a remote caller', () => {
+  /** A clip of several read chunks, no two alike, so that one read from the wrong place is noticed. */
+  const longMp4 = Buffer.concat([mp4.subarray(0, 12), Buffer.from(Uint32Array.from({ length: 75_000 }, (_, i) => i).buffer)])
+
+  /** A video as the Mac link holds one: an open temporary file, here one of the project folder. */
+  async function attachedVideo(cwd: string, bytes = longMp4) {
+    const file = path.join(cwd, 'received.tmp')
+    fs.writeFileSync(file, bytes)
+    const handle = await fs.promises.open(file, 'r')
+    const dispose = vi.fn(() => handle.close())
+    return { name: 'Surf.mp4', type: 'video/mp4', handle, dispose } satisfies VideoUpload
+  }
+  const attachedImages = () => macImages([{ name: 'Study 1.png', base64: makePng(70, 40).toString('base64') }])
+
+  it('sends the same open video again on each attempt, and leaves it open', async () => {
+    let renders = 0
+    const { s, draw, cwd, drop, stored, assets } = await open(async (server) => { if (++renders < 3) await rival(server) })
+    const video = await attachedVideo(cwd)
+    try {
+      const answer = await drop(
+        { title: 'Surf', images: ['mac-1', 'mac-1'], videos: ['upload-1'] },
+        { agent: 'Mac', run: 'run-mac', remote: true, uploads: attachedImages(), videoUploads: new Map([['upload-1', video]]) },
+      )
+      expect(answer.ok, words(answer)).toBe(true)
+      expect(draw).toHaveBeenCalledTimes(6)
+      const proposal = stored().find((p) => p.author.name === 'Mac')!
+      expect(proposal).toMatchObject({ run: 'run-mac', items: [
+        { kind: 'add-text', words: '## Surf' }, { kind: 'add-image', sourceWidth: 70 }, { kind: 'add-image', sourceWidth: 70 }, { kind: 'add-video' },
+      ] })
+      const clip = proposal.items[3]!
+      const kept = clip.kind === 'add-video' && findImageFile(clip.asset, assets())
+      expect(kept).toContain('Surf')
+      expect(fs.readFileSync(path.join(s.dir, 'assets', kept as string)).equals(longMp4)).toBe(true)
+      expect(video.dispose).not.toHaveBeenCalled()
+      expect((await video.handle.stat()).size).toBe(longMp4.length)
+    } finally { await video.dispose() }
+  })
+
+  it('refuses a video whose bytes change between two attempts', async () => {
+    let renders = 0
+    const { cwd, drop, stored, assets } = await open(async (server) => {
+      if (++renders > 1) return
+      await rival(server)
+      fs.writeFileSync(path.join(cwd, 'received.tmp'), otherMp4)
+    })
+    const before = assets()
+    const video = await attachedVideo(cwd)
+    try {
+      expect(await drop({ videos: ['upload-1'] }, { remote: true, videoUploads: new Map([['upload-1', video]]) })).toMatchObject({ ok: false, sentence: DRIFTED })
+      expect(stored().map((p) => p.author.name)).toEqual(['Rival'])
+      await vi.waitFor(() => expect(assets()).toEqual(before))
+    } finally { await video.dispose() }
+  })
+
+  it('refuses what is not attached without looking for it on this computer', async () => {
+    const { cwd, draw, drop, stored } = await open()
+    const image = path.join(cwd, 'before.png')
+    const clip = path.join(cwd, 'demo.mp4')
+    const touched = [
+      vi.spyOn(fs.promises, 'open'), vi.spyOn(fs.promises, 'stat'), vi.spyOn(fs, 'readFileSync'), vi.spyOn(fs, 'openSync'),
+      vi.spyOn(fs, 'statSync'), vi.spyOn(fs, 'lstatSync'), vi.spyOn(fs, 'existsSync'),
+    ]
+    const uploads = attachedImages()
+    for (const [input, sentence] of [
+      [{ images: [image] }, IMAGE_NOT_ATTACHED],
+      [{ images: ['before.png'] }, IMAGE_NOT_ATTACHED],
+      [{ images: ['mac-1', 'mac-2'] }, IMAGE_NOT_ATTACHED],
+      [{ images: ['mac-1'], videos: [clip] }, VIDEO_NOT_ATTACHED],
+      [{ videos: ['demo.mp4'] }, VIDEO_NOT_ATTACHED],
+      [{ videos: Array.from({ length: 21 }, (_, i) => String(i)) }, 'Drop up to 20 videos at a time.'],
+      [{ noteFile: path.join(cwd, 'NOTES.md') }, 'Remote drops cannot read files on the host computer.'],
+    ] as const) {
+      expect(await drop(input, { remote: true, uploads })).toEqual({ ok: false, sentence })
+    }
+    for (const spy of touched) for (const [given] of spy.mock.calls) expect(String(given)).not.toMatch(/before\.png|demo\.mp4|NOTES\.md|mac-\d/)
+    expect(draw).not.toHaveBeenCalled()
+    expect(stored()).toEqual([])
+  })
+
+  it.each([
+    ['taken', {}, false],
+    ['refused for another argument', { title: 5 }, true],
+    ['refused for a file', { images: ['nowhere.png'] }, true],
+  ])('claims each video once and disposes of it when the call is %s', async (_what, extra, isError) => {
+    const { s, cwd, stored } = await open()
+    const video = await attachedVideo(cwd)
+    const takeVideo = vi.fn((id: string) => (id === 'upload-1' ? video : undefined))
+    const result = await callTool(s.dir, 'propose_drop', { board: 'Studio', videos: ['upload-1', 'upload-1'], ...extra }, { agent: 'Mac', remote: true, takeVideo })
+    expect(result.isError, result.text).toBe(isError)
+    expect(takeVideo.mock.calls).toEqual([['upload-1']])
+    expect(video.dispose).toHaveBeenCalledTimes(1)
+    expect(stored().map((p) => p.items.length)).toEqual(isError ? [] : [2])
+  })
+})
+
 describe('propose_drop', () => {
   it('shortens a client’s own name as the other tools do', async () => {
     const { s, stored } = await open()
@@ -662,7 +766,7 @@ describe('propose_drop', () => {
     expect((await call({ note: 'x', run: 'no spaces' })).text).toContain('A run is named')
     expect((await call({ images: 'before.png' })).text).toContain('“images” of propose_drop must be a list of paths to images on this computer.')
     expect((await call({ images: [1] })).isError).toBe(true)
-    expect(await call({ note: 'x' }, { remote: true })).toMatchObject({ isError: true, text: expect.stringContaining(DROP_LOCAL_ONLY) })
+    expect(await call({ images: [path.join(cwd, 'before.png')] }, { remote: true })).toMatchObject({ isError: true, text: expect.stringContaining(IMAGE_NOT_ATTACHED) })
     checks.refusals = ['Text runs past its frame.']
     expect(await call({ note: 'x' })).toMatchObject({ isError: true, stills: [{ label: 'Overview' }, { label: 'Close view' }] })
     expect(stored()).toHaveLength(2)

@@ -80,6 +80,10 @@ export interface Bound {
   passId?: string
 }
 
+/** Told to a remote caller that names a file it did not attach, whether or not this computer has one of that name. */
+export const IMAGE_NOT_ATTACHED = 'Remote proposals require an attached image. Use the Mac client to import a file.'
+export const VIDEO_NOT_ATTACHED = 'Remote proposals require a video attached by the Mac client.'
+
 const codeOf = (e: unknown) => (e instanceof ServerRefusal && e.code !== undefined ? { code: e.code } : {})
 
 const notRunning = (folder: string) => new Refusal(`Yuriful is not running on ${path.basename(folder)}. Start it to propose changes.`)
@@ -168,7 +172,7 @@ export function readImages(changes: readonly unknown[], who: Proposer = {}, held
   for (const file of files) {
     if (who.remote) {
       const upload = who.uploads?.get(file)
-      if (!upload) throw new Refusal('Remote proposals require an attached image. Use the Mac client to import a file.')
+      if (!upload) throw new Refusal(IMAGE_NOT_ATTACHED)
       good.push({ file, ...upload })
       continue
     }
@@ -201,9 +205,9 @@ interface LocalVideo {
   stream(): AsyncIterable<Buffer>
 }
 
-/** The bytes of a video as they are sent. Throws before the last of them is accepted when they are not the ones `expected` was made from. */
-async function* expectedVideo(file: string, storedName: string, expected: string): AsyncGenerator<Buffer> {
-  const handle = await fs.promises.open(file, 'r').catch(() => { throw drifted() })
+/** The bytes of a video as they are sent. Throws before the last of them is accepted when they are not the ones `expected` was made from. An `upload` is read from its own open file, which stays open for the next attempt. */
+async function* expectedVideo(file: string, storedName: string, expected: string, upload?: VideoUpload): AsyncGenerator<Buffer> {
+  const handle = upload?.handle ?? await fs.promises.open(file, 'r').catch(() => { throw drifted() })
   try {
     const stat = await handle.stat()
     if (!stat.isFile() || stat.size > VIDEO_VAULT_MAX_BYTES) throw drifted()
@@ -215,7 +219,7 @@ async function* expectedVideo(file: string, storedName: string, expected: string
     // The request has no end yet, so the server discards it when this throws.
     if (`${hash.digest('hex')}:${storedName}` !== expected) throw drifted()
   } finally {
-    await handle.close()
+    if (!upload) await handle.close()
   }
 }
 
@@ -226,7 +230,7 @@ export async function readVideos(changes: readonly unknown[], who: Proposer = {}
   const videos: LocalVideo[] = []
   for (const file of files) {
     const upload = who.remote ? who.videoUploads?.get(file) : undefined
-    if (who.remote && !upload) throw new Refusal('Remote proposals require a video attached by the Mac client.')
+    if (who.remote && !upload) throw new Refusal(VIDEO_NOT_ATTACHED)
     const pinned = expected?.get(file)
     if (expected && pinned === undefined) throw new Error(`${file} was not read first.`)
     const handle = upload?.handle ?? await fs.promises.open(file, 'r').catch(() => { throw pinned === undefined ? new Refusal(file + ' could not be opened.') : drifted() })
@@ -240,7 +244,7 @@ export async function readVideos(changes: readonly unknown[], who: Proposer = {}
       const name = videoName(upload?.name ?? path.basename(file), type)
       const storedName = canonicalImageName(name, type)
       if (pinned !== undefined) {
-        videos.push({ file, name, type, hash: pinned, stream: () => expectedVideo(file, storedName, pinned) })
+        videos.push({ file, name, type, hash: pinned, stream: () => expectedVideo(file, storedName, pinned, upload) })
         continue
       }
       const stream = () => upload ? upload.handle.createReadStream({ start: 0, autoClose: false }) : fs.createReadStream(file)

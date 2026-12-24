@@ -15,7 +15,7 @@ import { vaultFonts } from './vaultFonts.ts'
  * commands `undescribed`, `claim-images`, `describe-image` and `similar` do (Slice 11, rule 76), and the
  * four stash tools through `agentInbox.ts`, as the commands `stash`, `capture`, `sort-stash` and
  * `propose-capture` do (Slice 12, rules 77 to 78). `propose_drop` goes through `agentDrop.ts`, as the
- * command `drop` does, and only on this computer: a remote client is neither offered it nor answered.
+ * command `drop` does. A Mac attaches its files to the call, and any other remote client drops words only.
  * The write tools create and rename boards, submit proposals, edit eligible items, claim, answer and
  * ask beside a board, claim and describe images, or capture, sort and propose stash items.
  * Only create_board, preview_board, capture and list_stash may load pictures or pages from the web.
@@ -29,7 +29,7 @@ import { styleSchema } from './boardDesign.ts'
 import { createAgentBoard, previewAgentBoard, renameAgentBoard } from './agentBoards.ts'
 import { listProposals, previewProposal, proposeChanges } from './agentProposals.ts'
 import { pinPictures, type PinPicture } from './pinPictures.ts'
-import { DROP_LOCAL_ONLY, proposeDrop } from './agentDrop.ts'
+import { proposeDrop } from './agentDrop.ts'
 import { agentImages } from './agentImages.ts'
 import { agentInbox, type TakeVideo, type VideoUpload } from './agentInbox.ts'
 import type { MacImage } from './macImages.ts'
@@ -108,6 +108,8 @@ const localImage = '{ "kind": "add-image", "file": a path to an image on this co
 const localOutline = 'a file on this computer (a full path, or one relative to the folder the command was started in) or a public web address'
 const localProposal = 'An image is given as a file on this computer, which is read and added to the folder’s images first.'
 const localClaim = 'Each comes with its board and item, its asset and a local image path. Videos include paths to their poster and keyframes.'
+
+const localDrop = 'Drops images, videos and a note card on a board as one proposal, for example screenshots of what you just built. Give at least one image, video, title or note.'
 
 const guide = readFileSync(new URL('../.agents/skills/board-design/SKILL.md', import.meta.url), 'utf8').replaceAll('\r\n', '\n')
 const ARGUMENTS = {
@@ -272,8 +274,6 @@ interface ToolSpec {
   readOnly: boolean
   /** Whether the tool may reach anything outside the folder, such as the web. Required, so that a new tool has to say. */
   openWorld: boolean
-  /** What a remote client is told instead. The tool takes paths on this computer and is left out of `remoteTools`. */
-  localOnly?: string
   /** One of the five readings of the folder, or a live reading of its own. */
   reading?: (given: Given) => Reading
   live?: (folder: string, given: Given, agent: string | undefined) => Promise<LiveAnswer>
@@ -406,12 +406,11 @@ const SPECS: readonly ToolSpec[] = [
   },
   {
     name: 'propose_drop',
-    lead: 'Drops images, videos and a note card on a board as one proposal, for example screenshots of what you just built. Give at least one image, video, title or note. Yuriful previews the update, finds room for it and submits it in this call. By default nothing changes until the owner accepts. On agent-created boards with Allow direct edits enabled it can apply immediately, or waits when a tab is busy with the board. For captions, exact placement or other changes use preview_proposal and propose_changes. Needs Yuriful running on the folder. Returns the proposal’s id and each change’s number, or the reasons for refusal.',
+    lead: `${localDrop} Yuriful previews the update, finds room for it and submits it in this call. By default nothing changes until the owner accepts. On agent-created boards with Allow direct edits enabled it can apply immediately, or waits when a tab is busy with the board. For captions, exact placement or other changes use preview_proposal and propose_changes. Needs Yuriful running on the folder. Returns the proposal’s id and each change’s number, or the reasons for refusal.`,
     args: ['board'],
     optional: ['frame', 'images', 'videos', 'title', 'note', 'reason', 'model', 'run'],
     readOnly: false,
     openWorld: false,
-    localOnly: DROP_LOCAL_ONLY,
     words: {
       title: { what: 'one line of at most 200 characters', schema: 'The heading of the note card, in one line of at most 200 characters.' },
       reason: { what: 'one line of at most 200 characters', schema: 'What the owner should look at, in one line of at most 200 characters. “Review this update.” when not given.' },
@@ -421,7 +420,7 @@ const SPECS: readonly ToolSpec[] = [
       ...(g.images !== undefined && { images: g.images as string[] }), ...(g.videos !== undefined && { videos: g.videos as string[] }),
       ...(g.title !== undefined && { title: str(g.title) }), ...(g.note !== undefined && { note: str(g.note) }),
       ...(g.reason !== undefined && { reason: str(g.reason) }), ...(g.model !== undefined && { model: str(g.model) }),
-    }, { agent: context.agent, run: g.run !== undefined ? str(g.run) : context.run, remote: context.remote }),
+    }, { agent: context.agent, run: g.run !== undefined ? str(g.run) : context.run, remote: context.remote, uploads: context.uploads, videoUploads: context.videoUploads }),
   },
   {
     name: 'get_board_design_guide',
@@ -639,7 +638,7 @@ export const TOOLS: readonly Tool[] = SPECS.map((spec) => ({
 
 /** A remote client cannot supply paths on the host. Enforced at the file readers too. */
 export function remoteTools(mac = false): Tool[] {
-  const tools = structuredClone(TOOLS.filter((tool) => !SPECS.find((s) => s.name === tool.name)!.localOnly))
+  const tools = structuredClone([...TOOLS])
   for (const tool of tools) {
     const fields = tool.inputSchema.properties
     if (fields.changes) {
@@ -657,6 +656,18 @@ export function remoteTools(mac = false): Tool[] {
     if (tool.name === 'claim_images') {
       tool.description = tool.description.replace(localClaim, 'Each comes with its board, item and asset. Videos include poster and keyframe images. For pictures use read_picture.')
     }
+    if (tool.name === 'propose_drop') {
+      if (mac) {
+        tool.description = tool.description.replace('Drops images, videos and a note card', 'Drops images and videos from this Mac and a note card')
+        fields.images!.description = 'Absolute Mac image paths, in the order to place them. Up to 32 MB together.'
+        fields.videos!.description = 'Absolute Mac paths to MP4 or WebM files, in the order to place them. Up to 20 videos of 100 MB each.'
+        continue
+      }
+      delete fields.images
+      delete fields.videos
+      tool.description = tool.description.replace(localDrop, 'Drops a note card on a board as one proposal. Give a title, a note or both.')
+      fields.note!.description = 'Markdown for the note card, up to 256 KB.'
+    }
     if (tool.name === 'capture') {
       if (mac) {
         fields.video!.description = 'Absolute path to an MP4 or WebM file on this Mac, up to 100 MB.'
@@ -673,8 +684,8 @@ export function remoteTools(mac = false): Tool[] {
   return tools
 }
 
-function toolNames(remote = false): string {
-  const names = SPECS.filter((s) => !remote || !s.localOnly).map((s) => s.name)
+function toolNames(): string {
+  const names = SPECS.map((s) => s.name)
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]!}`
 }
 
@@ -712,6 +723,17 @@ function argumentsOf(spec: ToolSpec, args: unknown): Given | string {
   return spec.check?.(given) ?? given
 }
 
+/** The videos a call names, by the upload ids a Mac puts in place of its paths. */
+function videosNamed(name: string, args: unknown): string[] {
+  if (typeof args !== 'object' || args === null) return []
+  const { changes, videos } = args as { changes?: unknown; videos?: unknown }
+  const named: unknown[] =
+    name === 'propose_drop' ? (Array.isArray(videos) ? videos : [])
+    : ['preview_proposal', 'propose_changes', 'follow_up'].includes(name) && Array.isArray(changes) ? changes.map((c) => (c?.kind === 'add-video' ? c.file : undefined))
+    : []
+  return [...new Set(named.filter((file) => typeof file === 'string'))]
+}
+
 /**
  * Calls one tool on the folder: the text the command of the same purpose prints, after the line of
  * R26, or the command's refusal after that line with `isError` true. Reads the folder as it is now
@@ -720,14 +742,13 @@ function argumentsOf(spec: ToolSpec, args: unknown): Given | string {
  * called, and as the author of a proposal; `context.run` is the run a proposal belongs to (A33).
  */
 export async function callTool(folder: string, name: string, args?: unknown, context: CallContext = {}): Promise<ToolResult> {
-  if (context.remote && context.takeVideo && ['preview_proposal', 'propose_changes', 'follow_up'].includes(name)
-    && args && typeof args === 'object' && 'changes' in args && Array.isArray(args.changes)) {
+  const named = context.remote && context.takeVideo ? videosNamed(name, args) : []
+  if (named.length > 0) {
     const videoUploads = new Map<string, VideoUpload>()
     try {
-      for (const change of args.changes) {
-        if (change?.kind !== 'add-video' || typeof change.file !== 'string' || videoUploads.has(change.file)) continue
-        const upload = context.takeVideo(change.file)
-        if (upload) videoUploads.set(change.file, upload)
+      for (const file of named) {
+        const upload = context.takeVideo!(file)
+        if (upload) videoUploads.set(file, upload)
       }
       return await dispatchTool(folder, name, args, { ...context, videoUploads })
     } finally {
@@ -739,8 +760,7 @@ export async function callTool(folder: string, name: string, args?: unknown, con
 
 async function dispatchTool(folder: string, name: string, args: unknown, context: CallContext): Promise<ToolResult> {
   const spec = SPECS.find((s) => s.name === name)
-  if (!spec) return wrapped(`Yuriful has no tool named “${name}”; its tools are ${toolNames(context.remote)}.`, true)
-  if (context.remote && spec.localOnly) return wrapped(spec.localOnly, true)
+  if (!spec) return wrapped(`Yuriful has no tool named “${name}”; its tools are ${toolNames()}.`, true)
   const given = argumentsOf(spec, args)
   if (typeof given === 'string') {
     if (context.remote && !context.uploads?.size && name === 'capture') return wrapped('Remote capture needs one nonempty string, either “text” or “url”.', true)

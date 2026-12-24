@@ -7,6 +7,9 @@
  * same checks and one-time pass as an agent that makes the three calls itself. Placement is left to
  * Yuriful. Everything that can be refused without a browser is refused before the first preview.
  *
+ * A remote caller names only files attached to its call. What it names is looked up among those
+ * attachments and never resolved, opened or looked for on this computer.
+ *
  * The board's id and revision and the bytes of every file are taken once, at the start. What is
  * submitted is what was previewed, on the board that was looked at, with a pass no other call can use.
  */
@@ -17,7 +20,7 @@ import { MAX_NOTE_BYTES } from '../src/model/notes/index.ts'
 import { MAX_PROPOSAL_ITEMS, modelName, readDraft } from '../src/model/proposals/index.ts'
 import type { DraftChange } from '../src/model/proposals/index.ts'
 import { cardBlocks } from '../src/model/proposals/shared.ts'
-import { DRIFTED, formatChecks, previewProposal, proposeChanges } from './agentProposals.ts'
+import { DRIFTED, IMAGE_NOT_ATTACHED, VIDEO_NOT_ATTACHED, formatChecks, previewProposal, proposeChanges } from './agentProposals.ts'
 import type { Bound, LocalImage, Proposer } from './agentProposals.ts'
 import { boundedChunks, errorCode } from './files.ts'
 import { imageInfo } from './imageInfo.ts'
@@ -47,8 +50,6 @@ export interface DropInput {
   cwd?: string
 }
 
-export const DROP_LOCAL_ONLY = 'propose_drop is only available locally on the host computer.'
-
 const MAX_TITLE = 200
 const MAX_IMAGE_BYTES = 128 * 1024 * 1024
 /** As many as `propose_capture` makes when other proposals keep arriving. */
@@ -68,15 +69,16 @@ function headingOf(title: string): string {
   return heading
 }
 
-/** The changes of a drop in the order they are placed. `note` is the card's Markdown, already read from its file. */
-export function dropChanges(input: DropInput, note: string | undefined = input.note): DraftChange[] {
+/** The changes of a drop in the order they are placed. `note` is the card's Markdown, already read from its file. A remote caller's attachment names stay as given. */
+export function dropChanges(input: DropInput, note: string | undefined = input.note, remote = false): DraftChange[] {
   const cwd = input.cwd ?? process.cwd()
+  const named = (file: string) => (remote ? file : path.resolve(cwd, file))
   const where = input.frame ? { place: { in: input.frame } } : {}
   const card = [...(input.title === undefined ? [] : [headingOf(input.title)]), ...(isBlank(note) ? [] : [note!])]
   return [
     ...(card.length > 0 ? [{ kind: 'add-text' as const, words: card.join('\n\n'), surface: 'card' as const, ...where }] : []),
-    ...(input.images ?? []).map((file) => ({ kind: 'add-image' as const, file: path.resolve(cwd, file), ...where })),
-    ...(input.videos ?? []).map((file) => ({ kind: 'add-video' as const, file: path.resolve(cwd, file), ...where })),
+    ...(input.images ?? []).map((file) => ({ kind: 'add-image' as const, file: named(file), ...where })),
+    ...(input.videos ?? []).map((file) => ({ kind: 'add-video' as const, file: named(file), ...where })),
   ]
 }
 
@@ -127,13 +129,52 @@ async function noteOf(input: DropInput, cwd: string): Promise<string | undefined
 /** Each file once, however often it is named. */
 const distinct = (files: readonly string[], cwd: string) => [...new Map(files.map((file) => [path.resolve(cwd, file), file]))]
 
+type Media = Required<Pick<Bound, 'images' | 'expectedVideoHashes'>>
+
+const checkVideoCount = (count: number) => {
+  if (count > MAX_PROPOSAL_VIDEOS) throw new Refusal(`Drop up to ${MAX_PROPOSAL_VIDEOS} videos at a time.`)
+}
+
+/** The hash a video is held to. `chunks` are the whole of `handle`, which is left open. */
+async function videoHash(handle: fs.promises.FileHandle, chunks: AsyncIterable<Buffer>, name: string): Promise<string> {
+  const head = Buffer.alloc(64)
+  const { bytesRead } = await handle.read(head, 0, head.length, 0)
+  const type = detectVideoContainer(head.subarray(0, bytesRead))
+  if (!type) throw new Refusal('Choose a valid MP4 or WebM video.')
+  return proposalVideoHash(chunks, canonicalImageName(videoName(name, type), type))
+}
+
+const videoTooLarge = (what: string) => new Refusal(`${what} is larger than the 250 MB a video can be.`)
+
+/** What `holdMedia` gives, for a remote caller: only what is attached to the call, by the name it was attached under. */
+async function holdAttached(images: readonly string[], videos: readonly string[], who: Proposer): Promise<Media> {
+  const clips = new Set(videos)
+  checkVideoCount(clips.size)
+  const held = new Map<string, LocalImage>()
+  for (const file of new Set(images)) {
+    const upload = who.uploads?.get(file)
+    if (!upload) throw new Refusal(IMAGE_NOT_ATTACHED)
+    held.set(file, { file, ...upload })
+  }
+  const attached = [...clips].map((file) => {
+    const upload = who.videoUploads?.get(file)
+    if (!upload) throw new Refusal(VIDEO_NOT_ATTACHED)
+    return { file, upload }
+  })
+  const hashes = new Map<string, string>()
+  for (const { file, upload } of attached) {
+    hashes.set(file, await videoHash(upload.handle, boundedChunks(upload.handle, VIDEO_VAULT_MAX_BYTES, () => videoTooLarge(upload.name)), upload.name))
+  }
+  return { images: held, expectedVideoHashes: hashes }
+}
+
 /**
  * The images' bytes and the videos' hashes, by the full path the changes name them by. The images are
  * sent from here and never read again. A video stays on disk, so its hash is checked each time it is sent.
  */
-async function holdMedia(images: readonly string[], videos: readonly string[], cwd: string): Promise<Required<Pick<Bound, 'images' | 'expectedVideoHashes'>>> {
+async function holdMedia(images: readonly string[], videos: readonly string[], cwd: string): Promise<Media> {
   const clips = distinct(videos, cwd)
-  if (clips.length > MAX_PROPOSAL_VIDEOS) throw new Refusal(`Drop up to ${MAX_PROPOSAL_VIDEOS} videos at a time.`)
+  checkVideoCount(clips.length)
   const held = new Map<string, LocalImage>()
   let room = MAX_IMAGE_BYTES
   for (const [file, given] of distinct(images, cwd)) {
@@ -145,13 +186,7 @@ async function holdMedia(images: readonly string[], videos: readonly string[], c
   }
   const hashes = new Map<string, string>()
   for (const [file, given] of clips) {
-    hashes.set(file, await openGiven(given, cwd, 'a video', VIDEO_VAULT_MAX_BYTES, new Refusal(`${given} is larger than the 250 MB a video can be.`), async (chunks, handle) => {
-      const head = Buffer.alloc(64)
-      const { bytesRead } = await handle.read(head, 0, head.length, 0)
-      const type = detectVideoContainer(head.subarray(0, bytesRead))
-      if (!type) throw new Refusal('Choose a valid MP4 or WebM video.')
-      return proposalVideoHash(chunks, canonicalImageName(videoName(path.basename(file), type), type))
-    }))
+    hashes.set(file, await openGiven(given, cwd, 'a video', VIDEO_VAULT_MAX_BYTES, videoTooLarge(given), (chunks, handle) => videoHash(handle, chunks, path.basename(file))))
   }
   return { images: held, expectedVideoHashes: hashes }
 }
@@ -187,18 +222,18 @@ async function drop(given: string, input: DropInput, who: Proposer): Promise<Liv
 
   const note = await noteOf(input, cwd)
   if (images.length + videos.length === 0 && input.title === undefined && isBlank(note)) throw new Refusal('Give an image, a video, a title or a note to drop.')
-  const changes = dropChanges(input, note)
+  const changes = dropChanges(input, note, who.remote)
   if (changes.length > MAX_PROPOSAL_ITEMS) throw new Refusal(`This drop has ${changes.length} items. Send at most ${MAX_PROPOSAL_ITEMS} at a time.`)
   const card = changes[0]?.kind === 'add-text' ? changes[0] : undefined
   if (card?.words && Buffer.byteLength(card.words, 'utf8') > MAX_NOTE_BYTES) throw noteTooLarge('The note')
-  const media = await holdMedia(images, videos, cwd)
+  const media = who.remote ? await holdAttached(images, videos, who) : await holdMedia(images, videos, cwd)
   // The frame and the words are judged by the rules of a draft, once and before a browser starts.
   const read = readDraft([card ?? { kind: 'add-text', words: 'Drop', ...(input.frame && { place: { in: input.frame } }) }], draftContextOf(folder, board.doc, new Map()))
   if (!read.ok) throw new Refusal(read.refusals[0]!.replace(/^Change 1: /, '').replace(/^\p{Ll}/u, (c) => c.toUpperCase()))
 
   const drifted = (at: { id?: string; rev?: string } | null) => at?.id !== board.id || at.rev !== board.rev
   // One agent and one run for every call: the pass of a preview is good for its own agent only.
-  const caller: Proposer = { agent, run: who.run ?? newId() }
+  const caller: Proposer = { agent, run: who.run ?? newId(), ...(who.remote && { remote: true, uploads: who.uploads, videoUploads: who.videoUploads }) }
   const model = modelName(input.model)
   for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
     // Another board can have taken the file's name by now, or this one can have been saved.
@@ -223,7 +258,7 @@ async function drop(given: string, input: DropInput, who: Proposer): Promise<Liv
 
 /** The proposal a drop made, or the sentence that refuses it. Never throws. */
 export async function proposeDrop(folder: string, input: DropInput, who: Proposer = {}): Promise<LiveAnswer> {
-  if (who.remote) return { ok: false, sentence: DROP_LOCAL_ONLY }
+  if (who.remote && input.noteFile !== undefined) return { ok: false, sentence: 'Remote drops cannot read files on the host computer.' }
   try {
     return await drop(folder, input, who)
   } catch (e) {

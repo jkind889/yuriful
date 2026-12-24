@@ -656,6 +656,7 @@ An agent can see the active tab's selection, read boards, make proposals and use
 
 - Ask the agent to save a Mac image to Stash with `capture`. Give `image` as an absolute Mac path. For a video up to 100 MB, give its absolute path as `video` instead.
 - To add a picture or video to an existing board, give its absolute Mac path as `file` in an `add-image` or `add-video` change. Send the same changes to `preview_proposal` and then `propose_changes` or `follow_up`. Each Mac video can be up to 100 MB.
+- To send images, videos and a note in one call, use `propose_drop` with `images` and `videos` as lists of absolute Mac paths. It takes up to 20 videos of 100 MB each.
 - For `preview_board` and `create_board`, give `images` as a list of absolute Mac paths. Write `![First study](mac-1)` on its own line in the outline, then `![Second study](mac-2)` for the second picture. A path written only in Markdown never triggers a Mac file read. Public image URLs still work.
 
 ### Open boards on an iPhone
@@ -762,7 +763,7 @@ node "C:\path\to\yuriful\server\yuriful.mjs" "D:\Yuriful" drop "Studio" --frame 
 - `--reason` says what to look at. `--agent`, `--model` and `--run` name who sent it. The agent’s name can be up to 40 plain ASCII characters.
 - It waits in **Proposals** like any other proposal, or can apply at once on an agent board with **Allow direct edits**. If a tab is busy with that board, it waits. The usual preview checks run first. If they refuse it, the command prints why and where to find the pictures. A frame without a layout keeps its size, so images that don’t fit in it are refused. Use a frame with a layout, or leave out `--frame`.
 - `npm --prefix "C:\path\to\yuriful" run --silent yuriful -- drop …` works too. After `npm link` in the Yuriful checkout, so does `yuriful drop …`.
-- An agent on this computer can use the tool `propose_drop`. A Mac connected over the network can’t.
+- An agent can use the tool `propose_drop`. From [a Mac](#use-an-agent-on-the-mac), images can be 32 MB together and videos 100 MB each. An agent that connects over the network without the Mac client can drop only a title and note.
 
 ### Several agents on one board
 
