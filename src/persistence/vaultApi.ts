@@ -39,7 +39,7 @@ import type { WikiRename } from '../model/wikiLinks.ts'
 import type { EntryAuthor } from './boardStore.ts'
 import type { Op } from '../model/ops.ts'
 import type { CompactOp } from '../model/opsCompact.ts'
-import type { DraftChange, DraftImage, DraftVideo, Proposal } from '../model/proposals/index.ts'
+import type { DraftChange, DraftImage, DraftVideo, ListedProposal, Proposal, ReuseChange } from '../model/proposals/index.ts'
 import type { Hit } from '../model/reading/find.ts'
 
 export const VAULT_API_FORMAT = 1
@@ -200,6 +200,8 @@ export type SaveAnswer =
   | { ok: false; error: 'being-edited' }
   /** Only a save with `accept`: a row it names was already accepted or rejected. Nothing was written. Sent with status 409. */
   | { ok: false; error: 'decided' }
+  /** Only a save with `accept`: another proposal has replaced the one it names. Nothing was written. Sent with status 409. */
+  | { ok: false; error: 'superseded' }
 
 /**
  * What rename, duplicate, delete and restore answer: the file afterwards (for delete, the entry in the
@@ -208,7 +210,7 @@ export type SaveAnswer =
  */
 export type ActionAnswer =
   | { ok: true; file: string }
-  | Exclude<SaveAnswer, { ok: true } | { error: 'need-board' | 'missing' | 'being-edited' | 'decided' }>
+  | Exclude<SaveAnswer, { ok: true } | { error: 'need-board' | 'missing' | 'being-edited' | 'decided' | 'superseded' }>
   | { ok: false; error: 'other-board' }
 
 /**
@@ -264,7 +266,7 @@ export interface ImageUpload {
   ids: string[]
 }
 
-export type ImageAnswer = { ok: true; file: string } | Exclude<SaveAnswer, { ok: true } | { error: 'need-board' | 'missing' | 'being-edited' | 'decided' }>
+export type ImageAnswer = { ok: true; file: string } | Exclude<SaveAnswer, { ok: true } | { error: 'need-board' | 'missing' | 'being-edited' | 'decided' | 'superseded' }>
 
 /** The cookie that carries the access token (rule 28). */
 export const TOKEN_COOKIE = 'yuriful_token'
@@ -502,11 +504,17 @@ export const PICTURE_WIDTH = { min: 256, max: 2048, default: 1024 } as const
 /**
  * Body of `POST /api/boards/<file>/proposals` (A28, T4): a one-line reason (1 to 200 characters),
  * the agent's draft changes, an optional session run id (A33), and an optional map of uploaded or
- * refused images keyed by the `file` path in `add-image` changes (T4).
+ * refused images keyed by the `file` path in `add-image` changes (T4). A proposal with `supersedes` or
+ * `request` always waits for the owner, also where agents may edit the board directly.
  */
 export interface ProposalDraftRequest {
   reason: string
-  changes: DraftChange[]
+  changes: Array<DraftChange | ReuseChange>
+  /** The proposals of this board it replaces. */
+  supersedes?: string[]
+  /** The owner's open request it is one alternative for. */
+  request?: string
+  model?: string
   run?: string
   images?: Record<string, DraftImage>
   videos?: Record<string, DraftVideo>
@@ -514,7 +522,8 @@ export interface ProposalDraftRequest {
 
 /** Route-level refusals shared by the proposal endpoints. */
 export type ProposalRefusal =
-  | { ok: false; error: 'bad-request' | 'not-found' | 'busy' | 'newer' | 'unreadable'; detail: string }
+  /** `superseded`: another proposal has replaced it, or one it would replace. `waiting-changed`: what other proposals would add is not what the preview was placed around. Both sent with status 409. */
+  | { ok: false; error: 'bad-request' | 'not-found' | 'busy' | 'newer' | 'unreadable' | 'superseded' | 'waiting-changed'; detail: string }
   | CannotWriteAnswer
 
 /** Answer to `POST /api/boards/<file>/proposals` (A28): 201 with the stored proposal, 422 with `readDraft` refusals, or a route refusal. */
@@ -529,7 +538,7 @@ export type ProposalDraftAnswer =
  * is gone, in the form `LoadAnswer.images` uses.
  */
 export type ProposalListAnswer =
-  | { ok: true; proposals: Proposal[]; images: Array<[id: string, file: string | null]>; videos?: Array<[id: string, file: string | null]> }
+  | { ok: true; proposals: ListedProposal[]; images: Array<[id: string, file: string | null]>; videos?: Array<[id: string, file: string | null]> }
   | ProposalRefusal
 
 /** One item decision sent by the tab to `POST /api/boards/<file>/proposals/<id>/outcomes` (A28, T3). */

@@ -58,10 +58,11 @@ import type { BoardDoc } from '../src/model/types.ts'
 import { followWikiLinks, frameRenames, noteRename } from '../src/model/wikiIndex.ts'
 import type { WikiRename } from '../src/model/wikiLinks.ts'
 import { companionPath, ensureCompanion, proposalCompanion } from './imageCompanion.ts'
+import { activeOf } from '../src/model/proposals/index.ts'
 import type { Proposal } from '../src/model/proposals/index.ts'
 import type { PassArtifacts } from './previewGate.ts'
-import { noBoardPass, noProposalPass, PASS_TTL_MS } from './previewGate.ts'
-import { rememberUpload, settleReceipts, settleUploads } from './rejectedImages.ts'
+import { noBoardPass, noProposalPass, PASS_TTL_MS, placesSomething, reservationOf, waitingChanged } from './previewGate.ts'
+import { proposalAssets, rememberUpload, settleReceipts, settleUploads } from './rejectedImages.ts'
 import { imageInfo } from './imageInfo.ts'
 import { boardFileName, findImageFile, findImageFiles, foldCase, idPartOf, imageFileName, isNamedAfter, reducedId } from '../src/model/vaultNames.ts'
 import type { EntryAuthor } from '../src/persistence/boardStore.ts'
@@ -116,7 +117,8 @@ import { outdatedPictures, pictureInfo, previewIdRefusal, prunePreviews, readPre
 import type { PreviewEntry, PreviewType } from './previews.ts'
 import { directChanges, recordTouches, withoutEstimates } from './agentFollowUp.ts'
 import { DirectEditsStore } from './directEdits.ts'
-import { draftProposal, ProposalStore } from './proposals.ts'
+import { linkDraft } from './draftLinks.ts'
+import { draftProposal, ProposalStore, readProposals } from './proposals.ts'
 import type { HistoryMark } from './proposals.ts'
 import { OpenQuestions } from './requests.ts'
 import { putRight, removeLeftOvers, removeReading, wantedFor, writeGuide } from './readingFile.ts'
@@ -239,7 +241,7 @@ type OtherBoard = { kind: 'other' }
 /** A refusal of a save's kinds that an image, an action or a save can meet alike (not `other-board`, which only a list action meets). */
 type SaveRefusal = Exclude<ImageAnswer, { ok: true }>
 /** What writing a board gives. That a tab holds it back, or that a proposal was decided, is only said by `save`, to a phone. */
-type Written = Exclude<SaveAnswer, { error: 'being-edited' | 'decided' }>
+type Written = Exclude<SaveAnswer, { error: 'being-edited' | 'decided' | 'superseded' }>
 type FrameSave = { slot: Slot; revision: string; source: string; changes: WikiRename[] }
 type LinkUpdate = (event: { type: 'links-renamed'; source: string; changes: WikiRename[]; updatedBoards: string[] }) => void
 /** `shown`: a person's screen has drawn the board's pictures, so they are not decoded again. */
@@ -248,7 +250,7 @@ type ConsumeProposalPass = (boardId: string, rev: string) => boolean
 export type ProposalArtifacts = (boardId: string, rev: string, writeStill: (asset: AssetMeta & { bytes: Buffer }) => Promise<ImageAnswer>) =>
   PassArtifacts | undefined | Promise<PassArtifacts | undefined>
 type InboxPlacement = { id: string; literal: boolean; preview?: { base: string; artifacts: PassArtifacts } }
-type DraftResult = (ProposalDraftAnswer | typeof noProposalPass) & { changedBoard?: { boardId: string; boardFile: string; base: string; rev: string } }
+type DraftResult = (ProposalDraftAnswer | typeof noProposalPass | typeof waitingChanged) & { changedBoard?: { boardId: string; boardFile: string; base: string; rev: string } }
 type RenameResult = Exclude<ActionAnswer, { ok: true }> | { ok: true; file: string; changed: false }
   | { ok: true; file: string; changed: true; boardId: string; base: string; rev: string; title: string }
 type ToggleResult = Exclude<DirectEditsAnswer, { ok: true }> | { ok: true; directEdits: boolean; boardId: string; boardFile: string }
@@ -1004,6 +1006,8 @@ export class Vault {
       const pending = () => this.pendingProposal(slot.file, draft, agent, undefined, consumePass, artifactsFor)
       const cur = await this.refresh(slot, id)
       if (cur.kind === 'other' || cur.kind === 'none') return { ok: false, error: 'not-found', detail: 'The board changed. Read it again.' }
+      // One that replaces others, or is one alternative of several, is the owner's to choose.
+      if (draft.supersedes || draft.request !== undefined) return pending()
       if (cur.kind === 'busy' || !cur.read.ok || !cur.read.meta.origin) return pending()
       const { meta, board } = cur.read
       const allowAllCards = this.isDirectEditsEnabled(meta.id)
@@ -1028,6 +1032,7 @@ export class Vault {
       if (!direct || blocked()) return pending()
       const text = writeBoardFile(direct.board, { ...meta, savedBy: this.device })
       if (!text) return pending()
+      if (artifacts?.reservation !== undefined && placesSomething(draft.changes) && artifacts.reservation !== reservationOf(activeOf(readProposals(this.folder, meta.id)))) return waitingChanged
       if (consumePass && !consumePass(meta.id, cur.rev)) return noProposalPass
       const { proposal } = direct
       const saved = await this.saveNow(slot, { base: cur.rev, rev: sha256(text), text, at: proposal.at }, cur, undefined, { author: { ...proposal.author, run: proposal.run }, blocked })
@@ -1052,29 +1057,55 @@ export class Vault {
     const board = await this.proposalBoard(file)
     if ('ok' in board) return board
     if (!inbox && board.agentCreated && this.isDirectEditsEnabled(board.id)) return this.tryDirect(file, board.id, draft, agent, isBusy, undefined, consumePass, artifactsFor)
-    if (!consumePass) return this.pendingProposal(file, draft, agent, inbox, undefined, artifactsFor, board)
     const slot = this.slot(file)
     return this.serial(slot, () => this.pendingProposal(slot.file, draft, agent, inbox, consumePass, artifactsFor))
   }
 
-  private async pendingProposal(file: string, draft: ProposalDraftRequest, agent: string, inbox?: InboxPlacement, consumePass?: ConsumeProposalPass, artifactsFor?: ProposalArtifacts, known?: { id: string; rev: string; doc: BoardDoc }): Promise<DraftResult> {
-    const board = known ?? await this.proposalBoard(file)
+  /** Runs in the board's queue, and checks and stores the proposal in the queue of the board's proposals. */
+  private async pendingProposal(file: string, draft: ProposalDraftRequest, agent: string, inbox?: InboxPlacement, consumePass?: ConsumeProposalPass, artifactsFor?: ProposalArtifacts): Promise<DraftResult> {
+    const board = await this.proposalBoard(file)
     if ('ok' in board) return board
     if (inbox?.preview && inbox.preview.base !== board.rev) return { ok: false, error: 'bad-request', detail: 'The board changed during the preview. Propose this capture again.' }
     const artifacts = inbox?.preview?.artifacts ?? await artifactsFor?.(board.id, board.rev, this.writeProposalStill)
-    if (consumePass && !artifacts && draft.changes.some(c => c?.kind === 'add-video')) return noProposalPass
-    const drafted = draftProposal(this.folder, board, draft, agent, this.now(), inbox, artifacts)
-    if (!drafted.ok) return { ok: false, error: 'invalid-draft', refusals: drafted.refusals }
-    if (consumePass && !consumePass(board.id, board.rev)) return noProposalPass
-    this.drafting.add(drafted.proposal)
+    let making: Proposal | undefined
     try {
-      const stored = await this.proposalStore.create(drafted.proposal, artifacts)
+      const stored = await this.proposalStore.publish<Exclude<DraftResult, { ok: true }>>(board.id, (all, open) => {
+        const links = linkDraft(this.folder, board.id, draft, all, open)
+        if (!links.ok) return { refused: links.refused }
+        if (consumePass && !artifacts && draft.changes.some(c => c?.kind === 'add-video')) return { refused: noProposalPass }
+        const { linked } = links
+        if (artifacts?.reservation !== undefined && placesSomething(draft.changes) && artifacts.reservation !== reservationOf(linked.others)) return { refused: waitingChanged }
+        const drafted = draftProposal(this.folder, board, draft, agent, this.now(), inbox, artifacts, linked)
+        if (!drafted.ok) return { refused: { ok: false, error: 'invalid-draft', refusals: drafted.refusals } }
+        if (consumePass && !consumePass(board.id, board.rev)) return { refused: noProposalPass }
+        this.drafting.add(making = drafted.proposal)
+        return { proposal: making, artifacts }
+      })
       return stored.ok ? { ok: true, proposal: stored.value } : stored
     } catch (e) {
       if (e instanceof CannotWriteError) return this.cannotWrite(e)
       throw e
     } finally {
-      this.drafting.delete(drafted.proposal)
+      if (making) this.drafting.delete(making)
+    }
+  }
+
+  /**
+   * The uploads only the proposals `proposal` replaced still named. Called once it is stored and out of every queue:
+   * this takes all the boards' queues. Whatever anything else still uses stays, and its receipt with it.
+   */
+  async settleReplaced(proposal: Proposal): Promise<void> {
+    if (!proposal.supersedes) return
+    const rows = readProposals(this.folder, proposal.board)
+      .filter((p) => proposal.supersedes!.includes(p.id) && !p.inbox)
+      .flatMap((p) => p.items.flatMap(proposalAssets).map((id) => ({ id, state: 'rejected' })))
+    if (!rows.length) return
+    try {
+      await this.serialAllBoards(async () => {
+        settleReceipts(this.folder, this.local, rows, this.drafting, file => replay(file).lines)
+      })
+    } catch {
+      // Never risk removing a picture when we cannot verify every reference.
     }
   }
 
@@ -1885,7 +1916,8 @@ export class Vault {
         case 'refused':
           return { ok: false, error: 'bad-request', detail: result.detail }
         case 'decided':
-          return { ok: false, error: 'decided' }
+        case 'superseded':
+          return { ok: false, error: result.kind }
       }
     } catch (e) {
       if (e instanceof CannotWriteError) return this.cannotWrite(e)

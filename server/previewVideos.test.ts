@@ -200,7 +200,7 @@ it('removes all fresh files if proposal storage refuses after the pass supplied 
   await callTool(s.dir, 'preview_proposal', { board })
   const previewed = await callTool(s.dir, 'preview_proposal', { board, changes })
   expect(previewed.isError, previewed.text).toBe(false)
-  const create = vi.spyOn(ProposalStore.prototype, 'create').mockImplementationOnce(async () => {
+  const create = vi.spyOn(ProposalStore.prototype, 'publish').mockImplementationOnce(async () => {
     expect(receipts()).toHaveLength(3)
     return { ok: false, error: 'bad-request', detail: 'Could not store the proposal.' }
   })

@@ -322,7 +322,7 @@ describe('T31, A7, A8, A9, A25, T6, T18, T19: live status and independent resolu
     }
   })
 
-  it('T31, A25: two proposals are resolved each on its own against the real board, never building on each other', async () => {
+  it('T31, A25: a later proposal keeps clear of what an earlier one still waits to add', async () => {
     const doc = makeMoodboardDoc()
     const p1 = buildProposal(doc, [{ kind: 'add-text', words: 'Option A', place: { below: 'tx-loose' } }], { id: 'p-a', at: 1000 })
     const p2 = buildProposal(doc, [{ kind: 'add-text', words: 'Option B', place: { below: 'tx-loose' } }], { id: 'p-b', at: 2000 })
@@ -335,9 +335,9 @@ describe('T31, A7, A8, A9, A25, T6, T18, T19: live status and independent resolu
     expect(rA?.kind).toBe('add-text')
     expect(rB?.kind).toBe('add-text')
     if (rA?.kind === 'add-text' && rB?.kind === 'add-text') {
-      // Both place straight below tx-loose; p2 does NOT stack below p1.
+      // Both ask for the place below tx-loose. The later one lands under the earlier one.
       expect(rA.box.left).toBe(rB.box.left)
-      expect(rA.box.top).toBe(rB.box.top)
+      expect(rB.box.top).toBeGreaterThan(rA.box.bottom)
     }
 
     // Compare directly with model's resolveItems using the same sizer: the tab's `DomScene.measureRecord`

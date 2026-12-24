@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto'
+import { placementRows } from '../src/model/proposals/index.ts'
+import type { Proposal, ProposalItem } from '../src/model/proposals/index.ts'
 import { imageFileName, imageNameOfFile } from '../src/model/vaultNames.ts'
 import type { CachedVideoExtraction } from './previewVideos.ts'
 import type { MeasuredLayout, RenderProposalResult } from '../src/render/protocol.ts'
@@ -25,15 +27,35 @@ export function proposalImageHash(bytes: Buffer, storedName: string): string {
   return `${sha256Hex(bytes)}:${storedName}`
 }
 
-export function proposalChangesFingerprint(changes: readonly unknown[], mediaHashes: ReadonlyMap<string, string>): string {
-  return sha256Hex(canonicalJson(changes.map(change => {
+/** What a draft says besides its changes. `rows`: the waiting rows it takes over, as they are stored. */
+export interface DraftTies {
+  supersedes?: readonly string[]
+  request?: string
+  rows?: readonly ProposalItem[]
+}
+
+export function proposalChangesFingerprint(changes: readonly unknown[], mediaHashes: ReadonlyMap<string, string>, ties: DraftTies = {}): string {
+  const exact = changes.map(change => {
     if (!change || typeof change !== 'object' || !('kind' in change) || (change.kind !== 'add-image' && change.kind !== 'add-video') ||
         !('file' in change) || typeof change.file !== 'string') return change
     const hash = mediaHashes.get(change.file)
     if (!hash) throw Error('Missing media bytes for the proposal.')
     return { ...change, file: 'sha256:' + hash }
-  })))
+  })
+  const { supersedes, request, rows = [] } = ties
+  if (!supersedes && request === undefined) return sha256Hex(canonicalJson(exact))
+  return sha256Hex(canonicalJson({ changes: exact, supersedes: supersedes && [...supersedes].sort(), request, rows }))
 }
+
+/** Of the room other waiting proposals take, as a preview was placed around it. A decision, a new proposal or a combined one changes it. */
+export function reservationOf(others: readonly Proposal[]): string {
+  return sha256Hex(canonicalJson(others.map(p => ({ id: p.id, rows: placementRows(p) })).filter(p => p.rows.length)))
+}
+
+const PLACED = new Set(['add-text', 'add-image', 'add-video', 'add-frame', 'reuse', 'move'])
+/** Whether any of a draft's changes is placed clear of what else waits. */
+export const placesSomething = (changes: readonly unknown[]): boolean =>
+  changes.some(c => !!c && typeof c === 'object' && 'kind' in c && PLACED.has(String(c.kind)))
 
 export function boardDraftFingerprint(outline: string, style: unknown, imageHashes: ReadonlyMap<string, string>): string {
   const images = [...imageHashes].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
@@ -49,7 +71,15 @@ export const noBoardPass = {
 
 export type PreviewGate = ReturnType<typeof createPreviewGate>
 
+export const waitingChanged = {
+  ok: false, error: 'waiting-changed', detail: 'Another proposal on this board arrived or was decided after your preview, so your changes could land in its space. Preview them again.',
+} as const
+
 export interface PassArtifacts {
+  /** `reservationOf` what else waited when the preview was placed. */
+  reservation?: string
+  /** When the checks refused none of these changes. */
+  checkedAt?: number
   /** Keyed by content and stored name. Each Mac attachment gets a fresh handle on submit. */
   extractedVideos?: Map<string, CachedVideoExtraction>
   layout?: MeasuredLayout
@@ -62,6 +92,7 @@ export function passArtifacts(result: Extract<RenderProposalResult, { ok: true }
   return {
     layout: result.measuredLayout,
     warnings: result.checks?.warnings,
+    ...(result.checks && !result.checks.refusals.length && { checkedAt: Date.now() }),
     overviewPng: Buffer.from(result.overview.dataBase64, 'base64'),
     ...(result.close && { closePng: Buffer.from(result.close.dataBase64, 'base64') }),
   }

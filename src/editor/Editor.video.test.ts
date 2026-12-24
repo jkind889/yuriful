@@ -82,7 +82,7 @@ it('accepts a resolved video with a ready poster, playable URL and copyable keyf
     type: 'video', id: 'v', assetId: 'clip', posterAssetId: 'poster', keyframeAssetIds: ['kf1'], sourceWidth: 640, sourceHeight: 360,
     left: 20, top: 20, angle: 0, scaleX: 1, scaleY: 1,
   }
-  vi.spyOn(resolution, 'resolveRows').mockReturnValueOnce({
+  vi.spyOn(resolution, 'resolveRows').mockReturnValue({
     board: { ...createEmptyDoc(), objects: [video] }, unresolved: [],
     resolved: [{ kind: 'add-video', n: 1, record: video, box: { left: 20, top: 20, right: 660, bottom: 380 } }],
   })

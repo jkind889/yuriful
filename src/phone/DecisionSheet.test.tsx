@@ -91,6 +91,22 @@ describe('DecisionSheet', () => {
     })
   }
 
+  it('stays without its buttons when another proposal takes its place, and leads to that one', async () => {
+    renderSheet({ decisions: [proposal1, question1], current: 'p1' })
+    await settleGuard()
+    const both: PhoneDecision = { ...proposal1, id: 'p9', reason: 'Both ideas', replaces: ['p1', 'p2'] }
+    renderSheet({ decisions: [question1, both], current: 'p1' })
+    expect(host.querySelector('h2')?.textContent).toBe(proposal1.reason)
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('This was combined into another proposal.')
+    expect([buttonByText('Accept'), buttonByText('Reject')]).toEqual([undefined, undefined])
+    expect(onShow).not.toHaveBeenCalled()
+    act(() => buttonByText('Next')!.click())
+    expect(onShow).toHaveBeenCalledWith('p9')
+    renderSheet({ decisions: [question1, both], current: 'p9' })
+    expect(host.querySelector('.decide-byline')?.textContent).toContain('Combined 2 proposals')
+    expect(buttonByText('Accept')).toBeDefined()
+  })
+
   it('shows agent, position, heading, changes, warnings, and navigates with Previous/Next', () => {
     renderSheet({ decisions: [proposal1, proposal2], current: 'p1' })
 
@@ -528,5 +544,39 @@ describe('DecisionSheet', () => {
     expect([buttonByLabel('Previous')!.disabled, buttonByLabel('Next')!.disabled]).toEqual([false, true])
     act(() => buttonByLabel('Previous')!.click())
     expect(onShow).toHaveBeenCalledWith('q1')
+  })
+
+  it('shows a folded Details disclosure for consolidated provenance and keeps the counter separate from the truncated byline', () => {
+    const consolidated: PhoneDecision = {
+      ...proposal1,
+      id: 'p-combined',
+      agent: 'Claude',
+      replaces: ['w1', 'w2', 'w3'],
+      model: 'claude-opus-5-6',
+      run: 'run-abcdef123456',
+      checks: { state: 'passed', at: 100 },
+      contributors: [
+        { id: 'w1', agent: 'Codex', model: 'gpt-6.3-astra', run: '111122223333' },
+        { id: 'w2', agent: 'Antigravity', run: '444455556666' },
+      ],
+    }
+    renderSheet({ decisions: [consolidated, question1], current: 'p-combined' })
+    expect(host.querySelector('.decide-byline-main')?.textContent).toBe('claude-opus-5-6 · Combined 3 proposals')
+    expect(host.querySelector('.decide-count-wrap .decide-count')?.textContent).toBe('1 of 2')
+    const details = host.querySelector<HTMLDetailsElement>('details.decide-details')
+    expect(details).not.toBeNull()
+    expect(details!.open).toBe(false)
+    expect(details!.querySelector('summary')?.textContent).toBe('Details')
+    expect(details!.textContent).toContain('gpt-6.3-astra · Codex')
+    expect(details!.textContent).toContain('11112222')
+    expect(details!.textContent).toContain('Antigravity')
+    expect(details!.textContent).toContain('44445555')
+    expect(details!.textContent).toContain('Claude')
+    expect(details!.textContent).toContain('Passed')
+    expect(details!.textContent).toContain('run-abcd')
+
+    // Ordinary proposal with no model, checks, or contributors omits Details altogether.
+    renderSheet({ decisions: [proposal1], current: 'p1' })
+    expect(host.querySelector('details.decide-details')).toBeNull()
   })
 })

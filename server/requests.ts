@@ -7,13 +7,20 @@ import { boxOf } from '../src/model/sizes.ts'
 import type { BoardDoc } from '../src/model/types.ts'
 import { flushDir, listNames, placeNew, tempPath, writeFlushed } from './files.ts'
 import { previewStem } from './previews.ts'
-import { isPending, readProposals } from './proposals.ts'
+import { isWaiting, modelName } from '../src/model/proposals/index.ts'
+import { readListed } from './proposals.ts'
 
 const validId = (id: unknown): id is string => typeof id === 'string' && /^[a-z0-9_-]{1,128}$/.test(id)
 const text = (s: unknown, max = 2000): s is string => typeof s === 'string' && !!s.trim() && s.length <= max
 const point = (p: {x:number; y:number}) => Number.isFinite(p.x) && Number.isFinite(p.y)
 const choicesOk = (v: string[]) => Array.isArray(v) && v.length >= 2 && v.length <= 10 && v.every(c => text(c, 200)) && new Set(v.map(c => c.trim())).size === v.length
 const idsOk = (v: string[]) => Array.isArray(v) && v.length && v.every(id => text(id, 512)) && new Set(v).size === v.length
+/** Who asked or answered, as far as it is known: its session's run and the model it says it is. */
+const sourceOk = (v: { run?: unknown; model?: unknown }) => (v.run === undefined || text(v.run, 128)) && (v.model === undefined || modelName(v.model) === v.model)
+function sourceOf(action: { run?: unknown; model?: unknown }) {
+  const model = modelName(action.model)
+  return { ...(text(action.run, 128) && { run: action.run }), ...(model && { model }) }
+}
 const threeIds = (v: unknown): v is string[] => Array.isArray(v) && v.length === 3 && v.every(id => text(id, 512)) && new Set(v).size === 3
 
 function validTarget(t: RequestTarget) {
@@ -30,9 +37,10 @@ function readCard(dir: string, file: string): RequestCard {
   if (!card || !validId(card.id) || file !== card.id + '.json' || !Number.isSafeInteger(card.version) ||
       !Number.isFinite(card.at) || !point(card) || !text(card.words) || !validTarget(card.target) ||
       (card.claimed !== undefined && !text(card.claimed)) || (card.arrangements !== undefined && card.arrangements !== true) ||
-      (card.question !== undefined && (!card.question || !text(card.question.agent) || !choicesOk(card.question.choices) ||
+      (card.question !== undefined && (!card.question || !text(card.question.agent) || !choicesOk(card.question.choices) || !sourceOk(card.question) ||
+        (card.question.proposal !== undefined && !text(card.question.proposal, 128)) ||
         (card.question.reply !== undefined && !card.question.choices.includes(card.question.reply)))) ||
-      (card.answer !== undefined && (!card.answer || !text(card.answer.words, 16000) || !text(card.answer.agent) ||
+      (card.answer !== undefined && (!card.answer || !text(card.answer.words, 16000) || !text(card.answer.agent) || !sourceOk(card.answer) ||
         !Number.isFinite(card.answer.at) || !Number.isFinite(new Date(card.answer.at).getTime()) ||
         (card.answer.proposal !== undefined && !text(card.answer.proposal)) ||
         (card.answer.arrangements !== undefined && (!threeIds(card.answer.arrangements) || card.answer.proposal !== undefined))))) throw Error('Invalid request file')
@@ -118,7 +126,19 @@ export function requests(folder: string, board: {id:string; doc:BoardDoc}, agent
       words: action.words.trim(), x: box.right + 32, y: box.top }
     if (action.action === 'ask') {
       if (!choicesOk(action.choices)) throw new CardRefusal('Give 2 to 10 distinct choices of up to 200 characters each.')
-      card.question = { agent: agent!, choices: action.choices.map(c => c.trim()) }
+      const { proposal } = action
+      const choices = action.choices.map(c => c.trim())
+      if (proposal !== undefined) {
+        const about = readListed(folder, board.id).find(p => p.id === proposal)
+        if (about?.supersededBy) throw new CardRefusal(`Proposal ${about.id} was combined into proposal ${about.supersededBy}. Ask about that one.`)
+        // One that combines several agents' work is anybody's to ask about.
+        if (!about || !isWaiting(about) || (about.author.name !== agent && !about.supersedes)) throw new CardRefusal('Ask about one of your own waiting proposals on this board, or a combined one.')
+        // The same question sent again after a lost answer stays one card.
+        const again = list(dir).find(c => c.question?.agent === agent && c.question.proposal === proposal && c.question.reply === undefined &&
+          c.words === card.words && c.question.choices.join('\n') === choices.join('\n') && c.target.ids.join('\n') === target.ids.join('\n'))
+        if (again) return { card: again }
+      }
+      card.question = { agent: agent!, choices, ...(proposal !== undefined && { proposal }), ...sourceOf(action) }
     } else {
       if (!point(action)) throw new CardRefusal('Choose a place for the request.')
       if (action.arrangements !== undefined && action.arrangements !== true) throw new CardRefusal('Ask for three arrangements or none.')
@@ -155,18 +175,20 @@ export function requests(folder: string, board: {id:string; doc:BoardDoc}, agent
           if (!text(action.words, 16000)) throw new CardRefusal('Give an answer of up to 16,000 characters.')
           const { proposal, arrangements } = action
           if (card.arrangements && arrangements === undefined) throw new CardRefusal('This request needs three arrangements. Link all three proposals together.')
-          const own = proposal !== undefined || arrangements !== undefined ? readProposals(folder, board.id).filter(p => p.author.name === agent) : []
+          const own = proposal !== undefined || arrangements !== undefined ? readListed(folder, board.id).filter(p => p.author.name === agent) : []
           if (proposal !== undefined && !own.some(p => p.id === proposal)) {
             throw new CardRefusal('Link one of your own proposals on this board.')
           }
+          const replaced = own.find(p => p.id === proposal)?.supersededBy
+          if (replaced) throw new CardRefusal(`That proposal was combined into proposal ${replaced}.`)
           if (arrangements !== undefined) {
             if (proposal !== undefined) throw new CardRefusal('Choose either a single proposal or three arrangements.')
             if (!card.arrangements) throw new CardRefusal('This request asks for one answer. Link a single proposal instead.')
-            if (!threeIds(arrangements) || !arrangements.every(id => own.some(p => p.id === id && isPending(p)))) {
+            if (!threeIds(arrangements) || !arrangements.every(id => own.some(p => p.id === id && isWaiting(p)))) {
               throw new CardRefusal('Link three different open proposals of your own on this board.')
             }
           }
-          card.answer = { agent: agent!, words: action.words.trim(), at: Date.now(), ...(proposal && { proposal }), ...(arrangements && { arrangements }) }
+          card.answer = { agent: agent!, words: action.words.trim(), at: Date.now(), ...(proposal && { proposal }), ...(arrangements && { arrangements }), ...sourceOf(action) }
         }
         card.claimed = agent!
         break

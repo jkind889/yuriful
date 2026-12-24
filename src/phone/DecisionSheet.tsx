@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { AnswerResult, DecisionAnswer, PhoneChange, PhoneDecision } from './contract.ts'
+import { combinedWords } from '../model/proposals/index.ts'
 import { Sheet } from './Sheet.tsx'
 import './decide.css'
 
@@ -141,17 +142,27 @@ export function DecisionSheet({ decisions, current, onShow, onAnswer, onClose }:
   const liveIndex = decisions.findIndex((d) => d.id === current)
   const liveDecision = liveIndex !== -1 ? decisions[liveIndex]! : null
   const pendingEntry = pending.get(current) ?? null
-  const alertEntry = alert?.id === current && (liveDecision !== null || alert.gone || alert.left) ? alert : null
+  // One that leaves because another took its place stays, without its buttons, and says so.
+  const [last, setLast] = useState<PhoneDecision | null>(null)
+  if (liveDecision !== null && liveDecision !== last) setLast(liveDecision)
+  const replacement = liveDecision === null && last?.id === current ? decisions.find((d) => d.kind === 'proposal' && d.replaces?.includes(current)) : undefined
+  const alertEntry: AlertState | null =
+    alert?.id === current && (liveDecision !== null || alert.gone || alert.left)
+      ? alert
+      : replacement && pendingEntry === null && !completedIds.has(current)
+        ? { id: current, message: 'This was combined into another proposal.', decision: last!, gone: true, left: true }
+        : null
+  const told = alertEntry !== null
   const shown = liveDecision ?? pendingEntry?.decision ?? alertEntry?.decision ?? null
 
   // If the current decision disappears while nothing is being answered, move to the next one or close.
   useEffect(() => {
-    if (liveDecision !== null || pendingEntry !== null || alertEntry !== null) return
+    if (liveDecision !== null || pendingEntry !== null || told) return
     if (completedRef.current.has(current)) return
     const nextId = nextDecisionId(current, orderRef.current, completedRef.current)
     if (nextId !== null) onShowRef.current(nextId)
     else onCloseRef.current()
-  }, [liveDecision, pendingEntry, alertEntry, current, decisions])
+  }, [liveDecision, pendingEntry, told, current, decisions])
 
   const submit = async (decision: PhoneDecision, answer: DecisionAnswer) => {
     const id = decision.id
@@ -234,7 +245,7 @@ export function DecisionSheet({ decisions, current, onShow, onAnswer, onClose }:
   const canPrev = place > 0
   const canNext = place < total - 1
   const gone = alertEntry?.gone ?? false
-  const nextId = gone ? nextDecisionId(current, order, completedIds) : null
+  const nextId = gone ? (replacement?.id ?? nextDecisionId(current, order, completedIds)) : null
   const expanded = expandedFor === shown.id
 
   const visibleChanges =
@@ -276,16 +287,19 @@ export function DecisionSheet({ decisions, current, onShow, onAnswer, onClose }:
         <div ref={scrollRef} className="decide-scroll">
           <div className="decide-meta">
             <p className="decide-byline">
-              {shown.agent}
+              <span className="decide-byline-main">
+                {shown.kind === 'proposal' ? (shown.model ?? shown.agent) : shown.agent}
+                {shown.kind === 'proposal' && shown.replaces && ` · ${combinedWords(shown.replaces.length)}`}
+              </span>
               {showNav && liveIndex !== -1 && (
-                <>
+                <span className="decide-count-wrap">
                   <span className="decide-sep" aria-hidden="true">
                     {' · '}
                   </span>
                   <span className="decide-count">
                     {liveIndex + 1} of {total}
                   </span>
-                </>
+                </span>
               )}
             </p>
             {showNav && (
@@ -363,6 +377,44 @@ export function DecisionSheet({ decisions, current, onShow, onAnswer, onClose }:
                 <li key={`${i}:${warning}`}>{warning}</li>
               ))}
             </ul>
+          )}
+
+          {shown.kind === 'proposal' && (shown.model || shown.checks || shown.contributors?.length) && (
+            <details key={`details:${shown.id}`} className="decide-details">
+              <summary>Details</summary>
+              <dl>
+                {shown.contributors && shown.contributors.length > 0 && (
+                  <>
+                    <dt>Made from</dt>
+                    {shown.contributors.map((from) => (
+                      <dd key={from.id}>
+                        {from.model ?? from.agent}
+                        {from.model && from.agent !== from.model && ` · ${from.agent}`}
+                        <span className="decide-session" title={from.run}>{from.run.slice(0, 8)}</span>
+                      </dd>
+                    ))}
+                  </>
+                )}
+                {shown.model && shown.agent !== shown.model && (
+                  <>
+                    <dt>Client</dt>
+                    <dd>{shown.agent}</dd>
+                  </>
+                )}
+                {shown.checks && (
+                  <>
+                    <dt>Preview checks</dt>
+                    <dd>Passed</dd>
+                  </>
+                )}
+                {shown.run && (
+                  <>
+                    <dt>Session</dt>
+                    <dd title={shown.run}>{shown.run.slice(0, 8)}</dd>
+                  </>
+                )}
+              </dl>
+            </details>
           )}
 
           {inlineChoices && choiceButtons}

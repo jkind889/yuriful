@@ -4,7 +4,7 @@ import type { Proposal } from '../model/proposals/index.ts'
 import { isOpenQuestion } from '../model/requests.ts'
 import type { RequestCard } from '../model/requests.ts'
 import type { Decided } from '../editor/pendingProposals.ts'
-import { ALREADY_DECIDED } from '../persistence/boardStore.ts'
+import { ALREADY_DECIDED, SUPERSEDED } from '../persistence/boardStore.ts'
 import { VAULT_HEADER } from '../persistence/vaultApi.ts'
 import type { AnswerResult, DecisionAnswer, PhoneChange, PhoneDecision } from './contract.ts'
 
@@ -71,6 +71,7 @@ export function proposalResult(given: DecisionAnswer, { applied, notApplied }: D
   if (applied.length > 0) return why === undefined ? null : `Saved ${applied.length} of ${applied.length + notApplied.length} changes. ${why}`
   // An Accept says itself when it came too late. A Reject only finds nothing left to reject.
   if (why === ALREADY_DECIDED || (given.kind === 'reject' && !waits)) return { gone: ALREADY_DECIDED }
+  if (why === SUPERSEDED) return { gone: SUPERSEDED }
   return why ?? 'The board is still updating. Try again.'
 }
 
@@ -84,7 +85,7 @@ export function openQuestionsFrom(cards: readonly RequestCard[]): PhoneQuestion[
   return open.map((card) => ({
     kind: 'question',
     id: card.id,
-    agent: card.question.agent,
+    agent: card.question.model ?? card.question.agent,
     words: card.words,
     choices: [...card.question.choices],
   }))

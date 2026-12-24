@@ -11,6 +11,7 @@ import { isLibraryFontId, type FontLibrary } from '../model/fontLibrary.ts'
 import { arrangedLayout, reachOf } from '../model/frameLayout.ts'
 import { newId } from '../model/id.ts'
 import { withItemCodes } from '../model/itemCodes.ts'
+import { resolvePendingBatch, type WaitingBox } from '../model/proposals/pendingBatch.ts'
 import { resolveRows } from '../model/proposals/resolve.ts'
 import { Scene } from '../model/proposals/scene.ts'
 import type { Proposal, ResolvedItem } from '../model/proposals/types.ts'
@@ -111,8 +112,8 @@ function measureObjects(
 
 function resolveProposal(
   doc: BoardDoc, proposal: Proposal, noteWords: Record<string, string> | undefined,
-  images: ReadonlyMap<string, PictureSource>,
-): { ok: true; doc: BoardDoc; highlights: ProposalHighlight[]; measuredLayout: MeasuredLayout; scope: ProposalScope } | { ok: false; refusals: string[] } {
+  images: ReadonlyMap<string, PictureSource>, others: readonly Proposal[] = [],
+): { ok: true; doc: BoardDoc; highlights: ProposalHighlight[]; measuredLayout: MeasuredLayout; scope: ProposalScope; waiting: WaitingBox[] } | { ok: false; refusals: string[] } {
   const arranged = new Set(doc.frames.filter(f => arrangedLayout(f.layout)).map(f => f.id))
   const host = bitmapCardHost()
   const measurer = new DomCardMeasurer()
@@ -136,7 +137,8 @@ function resolveProposal(
     beforeScene.settle(true)
     const settledBefore: BoardDoc = { ...doc, ...beforeScene.state(doc) }
     const notes = noteWords ? (file: string) => (Object.hasOwn(noteWords, file) ? noteWords[file]! : null) : undefined
-    const resolved = resolveRows(proposal.items, proposal, settledBefore, sizer, newId, notes)
+    const { shadow, waiting } = resolvePendingBatch(settledBefore, others, sizer, { noteWords: notes })
+    const resolved = resolveRows(proposal.items, proposal, settledBefore, sizer, newId, notes, shadow)
     if (resolved.unresolved.length) {
       return { ok: false, refusals: resolved.unresolved.map(r => `${r.n}. ${r.why}`) }
     }
@@ -150,7 +152,9 @@ function resolveProposal(
       restyled: new Set(resolved.resolved.flatMap(row => row.kind === 'style' ? [row.id] : [])),
       before: measuredScene(settledBefore).board,
     }
-    return { ok: true, doc: afterDoc, highlights, measuredLayout: { before, byKey }, scope }
+    // Several answers to one request are meant to be alternatives, so they may share a place.
+    const clear = waiting.filter(box => proposal.request === undefined || box.request !== proposal.request)
+    return { ok: true, doc: afterDoc, highlights, measuredLayout: { before, byKey }, scope, waiting: clear }
   } finally {
     host.remove()
   }
@@ -353,6 +357,7 @@ interface PaintOptions {
   draft?: boolean
   highlights?: ProposalHighlight[]
   proposal?: Proposal
+  waiting?: readonly Proposal[]
   noteWords?: Record<string, string>
   draftAssets?: Set<string>
 }
@@ -367,6 +372,7 @@ async function paint(
   let scope: ProposalScope | undefined = highlights.length ? { ids: new Set(highlights.flatMap(h => h.ids)) } : undefined
   const failedAssets = new Set<string>()
   let measuredLayout: MeasuredLayout | undefined
+  let waiting: WaitingBox[] = []
   const images = new Map<string, PictureSource>()
   try {
     // Older boards can lack original dimensions. Decode every such asset up front so
@@ -380,7 +386,8 @@ async function paint(
       catch { /* missing or unreadable asset stays unloaded */ }
     }
     if (proposal) {
-      const resolved = resolveProposal(activeDoc, proposal, noteWords, images)
+      const resolved = resolveProposal(activeDoc, proposal, noteWords, images, options.waiting)
+      waiting = resolved.ok ? resolved.waiting : []
       if (!resolved.ok) return { ok: false as const, refusals: resolved.refusals }
       activeDoc = resolved.doc
       highlights = resolved.highlights
@@ -437,7 +444,7 @@ async function paint(
       }
     }
     const checks = options.draft || scope
-      ? await checkPreview(board, boxes, images, failedAssets, scope)
+      ? await checkPreview(board, boxes, images, failedAssets, scope, waiting)
       : undefined
     async function draw({ region, size }: typeof overview, outline?: Rect) {
       const picture = await renderSceneRegionToCanvas(board, region, {
@@ -522,6 +529,7 @@ async function renderProposal(request: RenderProposalRequest): Promise<RenderPro
       imageLoader(request.assets, request.assetUrls), {
         highlights: request.highlights,
         proposal: request.proposal,
+        waiting: request.waiting,
         noteWords: request.noteWords,
         draftAssets,
       })

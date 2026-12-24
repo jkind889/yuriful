@@ -71,16 +71,22 @@ test('real hidden browser enforces look-first, preview_proposal overview + close
     expect((await callTool(folder, 'preview_proposal', { board: 'Editorial' }, agentB)).isError).toBe(false)
     expect((await callTool(folder, 'preview_proposal', { board: 'Editorial', changes: changesB }, agentB)).isError).toBe(false)
 
-    // Agent A submits with a freely chosen reason; waiting proposal does NOT cancel Agent B's pass.
+    // Agent A submits with a freely chosen reason.
     const propA = await callTool(folder, 'propose_changes', { board: 'Editorial', reason: 'Add study and note', changes: changesA }, agentA)
     expect(propA.isError, propA.text).toBe(false)
     // Second submit with the same pass refuses (one-time pass).
     const reuseA = await callTool(folder, 'propose_changes', { board: 'Editorial', reason: 'Duplicate', changes: changesA }, agentA)
     expect(reuseA.isError).toBe(true)
 
-    // Agent B's pass still works because Agent A's waiting proposal did not change the board revision.
+    // Agent A's additions now wait on the board, so Agent B looks again at where its own would go.
+    const late = await callTool(folder, 'propose_changes', { board: 'Editorial', reason: 'Add neighbour note', changes: changesB }, agentB)
+    expect(late.isError).toBe(true)
+    expect(late.text).toContain('Preview them again')
+    expect((await callTool(folder, 'preview_proposal', { board: 'Editorial', changes: changesB }, agentB)).isError).toBe(false)
     const propB = await callTool(folder, 'propose_changes', { board: 'Editorial', reason: 'Add neighbour note', changes: changesB }, agentB)
     expect(propB.isError, propB.text).toBe(false)
+    const review = await callTool(folder, 'list_proposals', { board: 'Editorial', review: true }, agentB)
+    expect(review.text).toMatch(/checks?[^\n]*passed/i)
 
     // 3. Enable Allow direct edits on Editorial via a real browser tab: propose_changes STILL requires a fresh look + preview pass!
     const context = await browser.newContext()

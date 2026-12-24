@@ -243,6 +243,23 @@ export interface Proposal {
   warnings?: string[]
   /** Which rendered preview PNG files were saved beside this proposal. */
   preview?: ProposalPreview
+  /** The model the agent says it runs on. Shown as given, never checked. */
+  model?: string
+  /** Yuriful drew these exact changes and its checks refused none. Absent: not known. */
+  checks?: { state: 'passed'; at: number }
+  /** The proposals of this board this one replaces. Their own files stay as they are (`effective.ts`). */
+  supersedes?: string[]
+  /** The owner's request this is one alternative for. It neither claims nor answers it. */
+  request?: string
+  /** The Stash captures its additions place, by row. */
+  captures?: ProposalCapture[]
+}
+
+/** The Stash capture row `n` places. `literal`: its words are kept as typed, not read as Markdown. */
+export interface ProposalCapture {
+  n: number
+  id: string
+  literal?: true
 }
 
 /** Live status of one proposal item against a board (rules A7, A8, A9, A26). */
@@ -250,6 +267,15 @@ export type ItemStatus =
   | { state: 'pending'; note?: string }
   | { state: 'accepted' | 'rejected' }
   | { state: 'out-of-date'; why: string; yours?: string }
+
+/** An addition taken over from a proposal the draft replaces. Expanded before a draft is read, never stored. */
+export interface ReuseChange {
+  kind: 'reuse'
+  proposal: string
+  n: number
+  name?: string
+  place?: Place
+}
 
 /** Shape of one change sent by an agent to `readDraft` before ids are resolved and `saw` is captured (rules A2, A4). */
 export type DraftChange =

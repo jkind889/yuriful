@@ -24,8 +24,9 @@ export interface RequestCard extends Point {
   /** The owner asked for three arrangements to compare. */
   arrangements?: true
   /** `arrangements` names three of the agent's proposals, each a version to compare. */
-  answer?: { agent: string; at: number; words: string; proposal?: string; arrangements?: string[] }
-  question?: { agent: string; choices: string[]; reply?: string }
+  answer?: { agent: string; at: number; words: string; proposal?: string; arrangements?: string[]; run?: string; model?: string }
+  /** `proposal`: the agent's waiting proposal the question is about. `model` is what the agent says it runs on. */
+  question?: { agent: string; choices: string[]; reply?: string; proposal?: string; run?: string; model?: string }
 }
 
 /** An agent's question that waits for the owner: it offers choices and has no reply. */
@@ -40,8 +41,8 @@ export type CardAction =
 
 export type AgentAction =
   | { action: 'claim'; id: string }
-  | { action: 'answer'; id: string; words: string; proposal?: string; arrangements?: string[] }
-  | { action: 'ask'; items: string[]; words: string; choices: string[] }
+  | { action: 'answer'; id: string; words: string; proposal?: string; arrangements?: string[]; run?: string; model?: string }
+  | { action: 'ask'; items: string[]; words: string; choices: string[]; proposal?: string; run?: string; model?: string }
 
 export function boundsOfTargets(boxes: Rect[]): Rect | null {
   if (!boxes.length) return null

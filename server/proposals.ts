@@ -20,11 +20,12 @@ import { referencedFontIds } from '../src/model/fontLibrary.ts'
 import { newId } from '../src/model/id.ts'
 import { noteDocToBlocks, readNoteMarkdown } from '../src/model/notes/index.ts'
 import { withBlocks } from '../src/model/textDoc.ts'
-import { parseProposal, readDraft } from '../src/model/proposals/index.ts'
-import type { DraftContext, DraftImage, DraftVideo, Proposal, ProposalItem } from '../src/model/proposals/index.ts'
+import { MAX_SUPERSEDES, activeOf, isSupersedes, isWaiting, modelName, parseProposal, readDraft, supersessions, withLineage } from '../src/model/proposals/index.ts'
+import type { DraftContext, DraftImage, DraftVideo, ListedProposal, Proposal, ProposalItem } from '../src/model/proposals/index.ts'
 import type { BoardDoc } from '../src/model/types.ts'
 import { findImageFile, findImageFiles } from '../src/model/vaultNames.ts'
-import type { ProposalDraftRequest, ProposalOutcomeEntry } from '../src/persistence/vaultApi.ts'
+import type { ProposalDraftRequest, ProposalOutcomeEntry, ProposalRefusal } from '../src/persistence/vaultApi.ts'
+import type { LinkedDraft } from './draftLinks.ts'
 import type { RenderProposalRequest } from '../src/render/protocol.ts'
 import type { PassArtifacts } from './previewGate.ts'
 import { noteContentsOf } from './readingFolder.ts'
@@ -71,17 +72,28 @@ export function reasonRefusal(reason: unknown): string | null {
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-const DRAFT_FORM = 'A proposal is JSON: { "reason": "…", "changes": [ … ], "run"?: "…", "images"?: { "<file>": { … } }, "videos"?: { "<file>": { … } } }.'
+/** Why a draft's own ties cannot be read, or null. What they name is looked up later (`draftLinks.ts`). */
+export function tiesRefusal(given: { supersedes?: unknown; request?: unknown }): string | null {
+  if (given.supersedes !== undefined && !isSupersedes(given.supersedes)) return `“supersedes” lists 1 to ${MAX_SUPERSEDES} different proposal ids.`
+  if (given.request !== undefined && (typeof given.request !== 'string' || !PROPOSAL_ID.test(given.request))) return '“request” is the id of a request on this board.'
+  return null
+}
+
+const DRAFT_FORM = 'A proposal is JSON: { "reason": "…", "changes": [ … ], "supersedes"?: [ "…" ], "request"?: "…", "model"?: "…", "run"?: "…", "images"?: { "<file>": { … } }, "videos"?: { "<file>": { … } } }.'
 
 /** The body of `POST …/proposals` (A28, T22) read, or the sentence that refuses it. Says nothing about the changes themselves: `readDraft` does. */
 export function readDraftBody(body: unknown): ProposalDraftRequest | string {
   if (!isObj(body)) return DRAFT_FORM
-  const unknown = Object.keys(body).filter((k) => !['reason', 'changes', 'run', 'images', 'videos'].includes(k))
+  const unknown = Object.keys(body).filter((k) => !['reason', 'changes', 'run', 'images', 'videos', 'supersedes', 'request', 'model'].includes(k))
   if (unknown.length > 0) return `A proposal holds no “${unknown[0]}”. ${DRAFT_FORM}`
   const refused = reasonRefusal(body.reason)
   if (refused !== null) return refused
   if (!Array.isArray(body.changes)) return `The changes must be a list. ${DRAFT_FORM}`
   if (body.run !== undefined && (typeof body.run !== 'string' || !PROPOSAL_ID.test(body.run))) return 'A run is named by letters, digits, “_” and “-”.'
+  const ties = tiesRefusal(body)
+  if (ties !== null) return ties
+  if (body.model !== undefined && typeof body.model !== 'string') return 'The model is named in words.'
+  const model = modelName(body.model)
   if (body.images !== undefined && (!isObj(body.images) || !Object.values(body.images).every(isObj))) return 'The images are an object naming, for each file, what it was stored as.'
   if (body.videos !== undefined && (!isObj(body.videos) || !Object.values(body.videos).every(isObj))) return 'Give the stored video for each file.'
   return {
@@ -89,6 +101,9 @@ export function readDraftBody(body: unknown): ProposalDraftRequest | string {
     reason: body.reason as string,
     changes: body.changes as ProposalDraftRequest['changes'],
     ...(body.run !== undefined && { run: body.run as string }),
+    ...(body.supersedes !== undefined && { supersedes: body.supersedes as string[] }),
+    ...(body.request !== undefined && { request: body.request as string }),
+    ...(model !== undefined && { model }),
     ...(body.images !== undefined && { images: body.images as Record<string, DraftImage> }),
   }
 }
@@ -205,33 +220,100 @@ export function confirmImages(folder: string, given: Readonly<Record<string, Dra
  * or the other boards' proposals from answering. Rows accepted with a board that is in place count as
  * accepted, also while their file still says that they wait (`landedNotes`). Writes nothing.
  */
-export function readProposals(folder: string, boardId: string): Proposal[] {
+export const readProposals = (folder: string, boardId: string): Proposal[] => readCollection(folder, boardId).proposals
+
+/** A board's proposals with what they say of each other, as every list gives them. `isWaiting` tells which wait. */
+export const readListed = (folder: string, boardId: string): ListedProposal[] => withLineage(readProposals(folder, boardId))
+
+/**
+ * A board's proposals, and the files of its folder that could not be read as one. A list leaves those out. What
+ * decides or replaces a proposal looks at them: one of them may be a proposal that replaced it.
+ */
+export interface Collection {
+  proposals: Proposal[]
+  /** `text` is null for a file another program holds. */
+  unread: Array<{ id: string; text: string | null }>
+  /** Proposal ids whose `.landed.json` receipt could not be read or parsed. */
+  openLanded?: ReadonlySet<string>
+  /** True when an accepting folder or an unnamed receipt could not be read. */
+  blockedLanded?: boolean
+}
+
+export function readCollection(folder: string, boardId: string): Collection {
   const dir = proposalsDir(folder, boardId)
-  if (dir === null) return []
-  const landed = landedNotes(folder) // before the files: a note goes only once its file is right
+  if (dir === null) return { proposals: [], unread: [] }
   let names: string[]
   try {
     names = listNames(dir)
   } catch {
-    return []
+    return { proposals: [], unread: [] }
   }
-  const found: Proposal[] = []
-  for (const name of names) {
-    if (name.startsWith('.') || !name.endsWith('.json')) continue
-    const read = readProposalFile(path.join(dir, name), boardId, name.slice(0, -'.json'.length))
-    if (read) found.push(asAccepted(read, landed))
+  const files = names.filter((name) => !name.startsWith('.') && name.endsWith('.json'))
+  if (files.length === 0) return { proposals: [], unread: [] }
+  // before reading the files: a note goes only once its file is right
+  const landedInfo = landedState(folder)
+  const landed = new Map(landedInfo.notes.filter((n) => n.board === boardId).map((n) => [n.proposal, n]))
+  const proposals: Proposal[] = []
+  const unread: Collection['unread'] = []
+  for (const name of files) {
+    const id = name.slice(0, -'.json'.length)
+    try {
+      const bytes = readOrNull(path.join(dir, name))
+      if (bytes === null) continue
+      const read = proposalOf(bytes, boardId, id)
+      if (read) proposals.push(asAccepted(read, landed))
+      else unread.push({ id, text: bytes.toString('utf8') })
+    } catch (e) {
+      if (isHeld(e)) unread.push({ id, text: null })
+    }
   }
-  return found.sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  proposals.sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  return {
+    proposals,
+    unread,
+    ...(landedInfo.blockedIds.size > 0 && { openLanded: landedInfo.blockedIds }),
+    ...(landedInfo.anyBlocked && { blockedLanded: true }),
+  }
 }
 
-/** The proposal in `file`, when it is one of the board `boardId` with the id its name gives; null for anything else, a held file included. */
-function readProposalFile(file: string, boardId: string, id: string): Proposal | null {
-  try {
-    const bytes = readOrNull(file)
-    return bytes === null ? null : proposalOf(bytes, boardId, id)
-  } catch {
-    return null
+type Refusal = Extract<ProposalRefusal, { detail: string; error: string }>
+const HELD_OTHER: Refusal = { ok: false, error: 'busy', detail: 'A proposal on this board is held by another program. Try again in a moment.' }
+
+/**
+ * Why the proposal `id` can no longer be decided or replaced for another having replaced it, or null. A file that
+ * cannot be read and names it may be the one that did, so it counts too.
+ */
+export function supersededRefusal({ proposals, unread }: Collection, id: string, replaced: ReadonlyMap<string, string> = supersessions(proposals)): Refusal | null {
+  const by = replaced.get(id)
+  if (by !== undefined) return { ok: false, error: 'superseded', detail: `Proposal ${id} was combined into proposal ${by}.` }
+  for (const f of unread) {
+    if (f.id !== id && f.text === null) return HELD_OTHER
   }
+  for (const f of unread) {
+    if (f.id !== id && f.text!.includes(`"${id}"`)) return { ok: false, error: 'unreadable', detail: `Proposal ${f.id} names this one and cannot be read.` }
+  }
+  return null
+}
+
+/** Why one of `ids` cannot be replaced, or null. `open`: the proposals whose Accept is not settled yet. */
+export function replaceRefusal(collection: Collection, ids: readonly string[], open: ReadonlySet<string> = new Set()): Refusal | null {
+  if (open.has('*') || collection.blockedLanded) return HELD_OTHER
+  const byId = new Map(collection.proposals.map((p) => [p.id, p]))
+  const unreadById = collection.unread.length ? new Map(collection.unread.map((f) => [f.id, f])) : undefined
+  const replaced = supersessions(collection.proposals)
+  for (const id of ids) {
+    const found = byId.get(id)
+    if (!found) {
+      const file = unreadById?.get(id)
+      if (file?.text === null) return HELD_OTHER
+      return file ? { ok: false, error: 'unreadable', detail: `Proposal ${id} cannot be read.` } : { ok: false, error: 'not-found', detail: `This board has no proposal ${id}.` }
+    }
+    const refused = supersededRefusal(collection, id, replaced)
+    if (refused) return refused
+    if (open.has(id) || collection.openLanded?.has(id)) return HELD_OTHER
+    if (found.items.some((item) => item.outcome)) return { ok: false, error: 'bad-request', detail: `Proposal ${id} already has accepted or rejected changes. Only one that is wholly undecided can be replaced.` }
+  }
+  return null
 }
 
 function proposalOf(bytes: Buffer, boardId: string, id: string): Proposal | null {
@@ -243,8 +325,6 @@ function proposalOf(bytes: Buffer, boardId: string, id: string): Proposal | null
   }
 }
 
-/** Whether a proposal still has an item you have not decided (A30, B5). */
-export const isPending = (p: Proposal): boolean => p.items.some((item) => item.outcome === undefined)
 
 const MAKES = new Set<ProposalItem['kind']>(['add-text', 'add-image', 'add-video', 'add-frame'])
 const OUTCOME_KEYS = new Set(['n', 'state', 'made'])
@@ -307,43 +387,88 @@ interface AcceptNote {
 
 const LANDED = '.landed.json'
 
-/** The notes of the device whose folder is `local`; null in place of one cut short. */
-function acceptNotes(local: string): Array<{ file: string; landed: boolean; note: AcceptNote | null }> {
-  const dir = path.join(local, 'accepting')
-  let names: string[] = []
-  try {
-    names = listNames(dir)
-  } catch {
-    // A folder that can't be listed now is looked at next time. It must not keep Yuriful from opening.
-  }
-  return names.flatMap((name) => {
-    const file = path.join(dir, name)
-    const landed = name.endsWith(LANDED)
-    try {
-      const v = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<AcceptNote> | null
-      const whole = typeof v?.board === 'string' && typeof v.proposal === 'string' && typeof v.rev === 'string' && typeof v.at === 'number' && isObj(v.after) && Array.isArray(v.outcomes)
-      return [{ file, landed, note: whole ? (v as AcceptNote) : null }]
-    } catch (e) {
-      return e instanceof SyntaxError ? [{ file, landed, note: null }] : []
-    }
-  })
+function proposalIdFromNote(name: string): string | null {
+  const stem = name.endsWith(LANDED) ? name.slice(0, -LANDED.length) : name.endsWith('.json') ? name.slice(0, -'.json'.length) : ''
+  return PROPOSAL_ID.test(stem) ? stem : null
 }
 
-/** The decisions whose board is in place and whose proposal's file could not be written yet, made on any computer that uses this folder. */
-function landedNotes(folder: string): AcceptNote[] {
+interface AcceptNoteEntry {
+  file: string
+  proposalId: string | null
+  landed: boolean
+  note: AcceptNote | null
+  /** True when the file could not be read (held/locked) or is a malformed `.landed.json` that must never be deleted. */
+  unread: boolean
+}
+
+const validAcceptOutcome = (e: unknown): e is ProposalOutcomeEntry =>
+  isObj(e) && typeof e.n === 'number' && Number.isInteger(e.n) && e.n >= 1 && e.state === 'accepted' && (e.made === undefined || typeof e.made === 'string')
+
+/** The notes of the device whose folder is `local`; null in place of one cut short, and `unread` when held or malformed after landing. */
+function acceptNotes(local: string): { entries: AcceptNoteEntry[]; dirUnread: boolean } {
+  const dir = path.join(local, 'accepting')
+  let names: string[] = []
+  let dirUnread = false
+  try {
+    names = listNames(dir)
+  } catch (e) {
+    // Missing folder simply means no notes; any other failure must fail closed on decisions and replacement.
+    if ((e as NodeJS.ErrnoException)?.code !== 'ENOENT') dirUnread = true
+  }
+  const entries = names.flatMap((name): AcceptNoteEntry[] => {
+    const file = path.join(dir, name)
+    const landed = name.endsWith(LANDED)
+    const proposalId = proposalIdFromNote(name)
+    try {
+      const v = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<AcceptNote> | null
+      const whole =
+        typeof v?.board === 'string' &&
+        typeof v.proposal === 'string' &&
+        typeof v.rev === 'string' &&
+        typeof v.at === 'number' &&
+        isObj(v.after) &&
+        Array.isArray(v.outcomes) &&
+        v.outcomes.length > 0 &&
+        v.outcomes.every(validAcceptOutcome)
+      return [{ file, proposalId, landed, note: whole ? (v as AcceptNote) : null, unread: !whole && landed }]
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException)?.code === 'ENOENT') return []
+      if (e instanceof SyntaxError) return [{ file, proposalId, landed, note: null, unread: landed }]
+      return [{ file, proposalId, landed, note: null, unread: true }]
+    }
+  })
+  return { entries, dirUnread }
+}
+
+/** Landed acceptance notes across all devices, plus any unreadable or malformed receipts that must fail closed. */
+function landedState(folder: string): { notes: AcceptNote[]; blockedIds: Set<string>; anyBlocked: boolean } {
   const devices = path.join(folder, '.yuriful', 'local')
   let names: string[]
   try {
     names = listNames(devices)
-  } catch {
-    return []
+  } catch (e) {
+    return { notes: [], blockedIds: new Set(), anyBlocked: (e as NodeJS.ErrnoException)?.code !== 'ENOENT' }
   }
-  return names.flatMap((name) => acceptNotes(path.join(devices, name)).flatMap(({ landed, note }) => (landed && note ? [note] : [])))
+  const notes: AcceptNote[] = []
+  const blockedIds = new Set<string>()
+  let anyBlocked = false
+  for (const name of names) {
+    const { entries, dirUnread } = acceptNotes(path.join(devices, name))
+    if (dirUnread) anyBlocked = true
+    for (const entry of entries) {
+      if (entry.landed && entry.note) notes.push(entry.note)
+      else if (entry.unread) {
+        if (entry.proposalId) blockedIds.add(entry.proposalId)
+        else anyBlocked = true
+      }
+    }
+  }
+  return { notes, blockedIds, anyBlocked }
 }
 
 /** `proposal` with what `landed` says of it: the rows as its file will have them. */
-function asAccepted(proposal: Proposal, landed: readonly AcceptNote[]): Proposal {
-  const note = landed.find((n) => n.board === proposal.board && n.proposal === proposal.id)
+function asAccepted(proposal: Proposal, landed: readonly AcceptNote[] | ReadonlyMap<string, AcceptNote>): Proposal {
+  const note = landed instanceof Map ? landed.get(proposal.id) : (landed as readonly AcceptNote[]).find((n) => n.board === proposal.board && n.proposal === proposal.id)
   const decided = note && decideOutcomes(proposal, note.outcomes, note.at)
   return decided?.ok ? decided.proposal : proposal // refused: its file has them already
 }
@@ -364,15 +489,18 @@ function storableWarnings(warnings?: readonly string[]): string[] | undefined {
 }
 
 /** B1 to B3: the proposal a draft makes on the board `board` at revision `base`, by `agent`, or every sentence that refuses it. Writes nothing. */
-export function draftProposal(folder: string, board: { id: string; rev: string; doc: BoardDoc }, draft: ProposalDraftRequest, agent: string, at: number, inbox?: { id: string; literal: boolean }, artifacts?: PassArtifacts): Drafted {
-  const context = draftContextOf(folder, board.doc, confirmImages(folder, draft.images), confirmVideos(folder, draft.videos))
-  const read = readDraft(draft.changes, { ...context, literalCapture: inbox?.literal })
+export function draftProposal(folder: string, board: { id: string; rev: string; doc: BoardDoc }, draft: ProposalDraftRequest, agent: string, at: number, inbox?: { id: string; literal: boolean }, artifacts?: PassArtifacts, linked?: LinkedDraft): Drafted {
+  const context = draftContextOf(folder, board.doc, confirmImages(folder, { ...draft.images, ...linked?.images }), confirmVideos(folder, { ...draft.videos, ...linked?.videos }))
+  const read = readDraft(linked?.changes ?? draft.changes, { ...context, literalCapture: inbox?.literal, literalRows: linked?.literalRows })
   if (!read.ok) return read
   const warnings = storableWarnings(artifacts?.warnings)
   const proposal = parseProposal(JSON.parse(JSON.stringify({
     v: 1, id: newId(), board: board.id, author: { kind: 'agent', name: agent },
     run: draft.run ?? newId(), at, reason: draft.reason, base: board.rev, items: read.items,
     ...(inbox && { inbox: inbox.id }), ...(inbox?.literal && { literalCapture: true }),
+    ...(draft.supersedes && { supersedes: draft.supersedes }), ...(linked?.request !== undefined && { request: linked.request }),
+    ...(linked?.captures.length && { captures: linked.captures }), ...(draft.model !== undefined && { model: draft.model }),
+    ...(artifacts?.checkedAt !== undefined && { checks: { state: 'passed', at: artifacts.checkedAt } }),
     ...(warnings && { warnings }),
     ...(artifacts?.overviewPng && { preview: { overview: true, ...(artifacts.closePng && { close: true }) } }),
   })))
@@ -390,13 +518,13 @@ const removeQuietly = (file: string) => {
   }
 }
 
-export type StoreAnswer<T> = { ok: true; value: T } | { ok: false; error: 'not-found' | 'busy' | 'bad-request'; detail: string } | { ok: false; error: 'invalid-outcomes'; refusals: string[] }
+export type StoreAnswer<T> = { ok: true; value: T } | Refusal | { ok: false; error: 'invalid-outcomes'; refusals: string[] }
 
 const HELD = { ok: false as const, error: 'busy' as const, detail: 'The proposal’s file is held by another program. Try again in a moment.' }
 const NOT_AN_ACCEPT = 'An Accept names a proposal of this board and the items it accepts.'
 
 /** What `accept` came to. `written`: what `write` answered, with the proposal as recorded when the board was saved. */
-export type Accepted<T> = { kind: 'done' | 'decided' | 'busy' } | { kind: 'refused'; detail: string } | { kind: 'written'; answer: T; proposal?: Proposal }
+export type Accepted<T> = { kind: 'done' | 'decided' | 'superseded' | 'busy' } | { kind: 'refused'; detail: string } | { kind: 'written'; answer: T; proposal?: Proposal }
 
 /**
  * The proposals of every board of one folder, one request after another per board (a decision reads
@@ -420,15 +548,15 @@ export class ProposalStore {
     return run
   }
 
-  /** B5: a board's proposals, oldest first; `pending` keeps those with an undecided item. */
-  list(boardId: string, state: 'pending' | 'all'): Proposal[] {
-    const all = readProposals(this.opts.folder, boardId)
-    return state === 'all' ? all : all.filter(isPending)
+  /** B5: a board's proposals, oldest first; `pending` keeps those that wait, with an undecided item and not replaced. */
+  list(boardId: string, state: 'pending' | 'all'): ListedProposal[] {
+    const all = readListed(this.opts.folder, boardId)
+    return state === 'all' ? all : all.filter(isWaiting)
   }
 
-  /** A30: how many proposals of a board have an undecided item. */
+  /** A30: how many proposals of a board wait. */
   pendingCount(boardId: string): number {
-    return this.list(boardId, 'pending').length
+    return activeOf(readProposals(this.opts.folder, boardId)).length
   }
 
   preview(boardId: string, id: string, view: 'overview' | 'close'): Buffer | null {
@@ -445,57 +573,86 @@ export class ProposalStore {
     }
   }
 
-  /** Publish the JSON last, so readers never see a proposal pointing at unfinished pictures. */
-  create(proposal: Proposal, artifacts?: PassArtifacts): Promise<{ ok: true; value: Proposal } | { ok: false; error: 'bad-request'; detail: string }> {
-    return this.serial(proposal.board, async () => {
-      const dir = proposalsDir(this.opts.folder, proposal.board)
-      if (dir === null) return { ok: false, error: 'bad-request', detail: 'This board’s id cannot name a folder of proposals.' }
-      const root = path.join(this.opts.folder, '.yuriful')
-      for (const parent of [root, path.dirname(dir), dir]) {
-        writingIn(root, () => fs.mkdirSync(parent, { recursive: true }))
-        if (!fs.lstatSync(parent).isDirectory()) return { ok: false, error: 'bad-request', detail: 'Choose a proposals folder without links.' }
-      }
-      const place = (suffix: string, data: string | Buffer) => {
-        const file = path.join(dir, proposal.id + suffix)
-        const temp = tempPath(dir, this.opts.device)
-        try {
-          writingIn(dir, () => writeFlushed(temp, data))
-          if (!writingIn(dir, () => placeNew(temp, file))) throw new Error('A proposal with this id is already stored.')
-          return file
-        } finally {
-          removeQuietly(temp)
-        }
-      }
-      const pictures: string[] = []
-      try {
-        if (proposal.preview) {
-          if (!artifacts?.overviewPng || (proposal.preview.close && !artifacts.closePng)) throw Error('Missing preview pictures.')
-          pictures.push(place('.overview.png', artifacts.overviewPng))
-          if (proposal.preview.close) pictures.push(place('.close.png', artifacts.closePng!))
-          flushDir(dir)
-        }
-        place('.json', fileText(proposal))
-      } catch (e) {
-        // A hard link may have published the JSON before its temporary name failed to unlink.
-        if (!fs.existsSync(path.join(dir, proposal.id + '.json'))) {
-          for (const file of pictures) removeQuietly(file)
-        }
-        throw e
-      }
-      flushDir(dir)
-      return { ok: true, value: proposal }
+  /**
+   * A new proposal made and stored in one turn of the board's queue. `make` gets the board's proposals as they are
+   * now, any Accept left unfinished settled first, and what it checked still holds when the file is placed. That
+   * file is also all there is to a replacement: once it is there, the proposals it names are replaced.
+   */
+  publish<R>(boardId: string, make: (all: Collection, open: ReadonlySet<string>) => { proposal: Proposal; artifacts?: PassArtifacts } | { refused: R }): Promise<{ ok: true; value: Proposal } | Refusal | R> {
+    return this.serial(boardId, async () => {
+      const open = await this.settleNow(boardId)
+      const made = make(await this.collect(boardId), open)
+      return 'refused' in made ? made.refused : this.createNow(made.proposal, made.artifacts)
     })
   }
 
-  /** B6: outcomes recorded on the proposal `id` of `boardId`, all or nothing, its file replaced whole. */
+  create(proposal: Proposal, artifacts?: PassArtifacts): Promise<{ ok: true; value: Proposal } | Refusal> {
+    return this.serial(proposal.board, () => this.createNow(proposal, artifacts))
+  }
+
+  /** The board's proposals, waiting a while for one that another program holds. */
+  private async collect(boardId: string): Promise<Collection> {
+    const until = Date.now() + this.opts.waitMs
+    for (;;) {
+      const all = readCollection(this.opts.folder, boardId)
+      if (Date.now() >= until || !all.unread.some((f) => f.text === null)) return all
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+  }
+
+  /** Publish the JSON last, so readers never see a proposal pointing at unfinished pictures. */
+  private async createNow(proposal: Proposal, artifacts?: PassArtifacts): Promise<{ ok: true; value: Proposal } | Refusal> {
+    const dir = proposalsDir(this.opts.folder, proposal.board)
+    if (dir === null) return { ok: false, error: 'bad-request', detail: 'This board’s id cannot name a folder of proposals.' }
+    const root = path.join(this.opts.folder, '.yuriful')
+    for (const parent of [root, path.dirname(dir), dir]) {
+      writingIn(root, () => fs.mkdirSync(parent, { recursive: true }))
+      if (!fs.lstatSync(parent).isDirectory()) return { ok: false, error: 'bad-request', detail: 'Choose a proposals folder without links.' }
+    }
+    const place = (suffix: string, data: string | Buffer) => {
+      const file = path.join(dir, proposal.id + suffix)
+      const temp = tempPath(dir, this.opts.device)
+      try {
+        writingIn(dir, () => writeFlushed(temp, data))
+        if (!writingIn(dir, () => placeNew(temp, file))) throw new Error('A proposal with this id is already stored.')
+        return file
+      } finally {
+        removeQuietly(temp)
+      }
+    }
+    const pictures: string[] = []
+    try {
+      if (proposal.preview) {
+        if (!artifacts?.overviewPng || (proposal.preview.close && !artifacts.closePng)) throw Error('Missing preview pictures.')
+        pictures.push(place('.overview.png', artifacts.overviewPng))
+        if (proposal.preview.close) pictures.push(place('.close.png', artifacts.closePng!))
+        flushDir(dir)
+      }
+      place('.json', fileText(proposal))
+    } catch (e) {
+      // A hard link may have published the JSON before its temporary name failed to unlink.
+      if (!fs.existsSync(path.join(dir, proposal.id + '.json'))) {
+        for (const file of pictures) removeQuietly(file)
+      }
+      throw e
+    }
+    flushDir(dir)
+    return { ok: true, value: proposal }
+  }
+
+  /** B6: outcomes recorded on the proposal `id` of `boardId`, all or nothing, its file replaced whole. A replaced one takes none. */
   decide(boardId: string, id: string, entries: readonly unknown[]): Promise<StoreAnswer<Proposal>> {
     return this.serial(boardId, async () => {
-      if ((await this.settleNow(boardId)).has(id)) {
+      const open = await this.settleNow(boardId)
+      const landed = landedState(this.opts.folder)
+      if (open.has('*') || open.has(id) || landed.anyBlocked || landed.blockedIds.has(id)) {
         const shown = this.list(boardId, 'all').find((p) => p.id === id)
         const decided = shown && decideOutcomes(shown, entries, this.opts.now())
         return decided && !decided.ok ? { ok: false, error: 'invalid-outcomes', refusals: decided.refusals } : HELD
       }
-      return this.record(boardId, id, entries, this.opts.now())
+      const found = await this.read(boardId, id)
+      if (!found.ok) return found
+      return supersededRefusal(await this.collect(boardId), id) ?? this.record(boardId, id, entries, this.opts.now())
     })
   }
 
@@ -509,14 +666,18 @@ export class ProposalStore {
    */
   accept<T extends object>(boardId: string, id: string, entries: unknown, rev: string, write: () => Promise<T>): Promise<Accepted<T>> {
     return this.serial(boardId, async (): Promise<Accepted<T>> => {
-      const open = (await this.settleNow(boardId)).has(id)
+      const openSet = await this.settleNow(boardId)
+      const landed = landedState(this.opts.folder)
+      const open = openSet.has('*') || openSet.has(id) || landed.anyBlocked || landed.blockedIds.has(id)
       const found = await this.read(boardId, id)
       if (!found.ok) return found.error === 'busy' ? { kind: 'busy' } : { kind: 'refused', detail: found.error === 'not-found' ? found.detail : NOT_AN_ACCEPT }
-      const proposal = asAccepted(found.value.proposal, landedNotes(this.opts.folder))
+      const proposal = asAccepted(found.value.proposal, landed.notes)
       if (!Array.isArray(entries) || entries.length === 0 || !entries.every((e) => isObj(e) && e.state === 'accepted')) return { kind: 'refused', detail: NOT_AN_ACCEPT }
       const outcomes = (entries as ProposalOutcomeEntry[]).map((e) => proposal.items[e.n - 1]?.outcome)
       if (outcomes.some((o) => o !== undefined)) return { kind: outcomes.every((o) => o?.state === 'accepted') && this.opts.landed(boardId, rev) ? 'done' : 'decided' }
       if (open) return { kind: 'busy' }
+      const replaced = supersededRefusal(await this.collect(boardId), id)
+      if (replaced) return replaced.error === 'superseded' || replaced.error === 'busy' ? { kind: replaced.error } : { kind: 'refused', detail: replaced.detail }
       const at = this.opts.now()
       const checked = decideOutcomes(proposal, entries, at)
       if (!checked.ok) return { kind: 'refused', detail: checked.refusals.join(' ') }
@@ -534,26 +695,33 @@ export class ProposalStore {
         return { kind: 'written', answer }
       }
       // The board is saved, so the answer is yes. A proposal's file that can't be written now is settled later.
-      const landed = await this.markLanded(note)
+      const landedFile = await this.markLanded(note)
       const recorded = await this.record(boardId, id, entries, at).catch(() => null)
-      if (recorded?.ok) removeQuietly(landed)
+      if (recorded?.ok) removeQuietly(landedFile)
       return { kind: 'written', answer, ...(recorded?.ok && { proposal: recorded.value }) }
     })
   }
 
   /** Finishes what a stop, or a held file, left between a board and the decision saved with it. Every board's when none is named. */
   async settle(boardId?: string): Promise<void> {
-    const boards = new Set(acceptNotes(this.opts.local).map(({ note }) => note?.board).filter((b): b is string => b !== undefined && (boardId === undefined || b === boardId)))
+    const boards = new Set(acceptNotes(this.opts.local).entries.map(({ note }) => note?.board).filter((b): b is string => b !== undefined && (boardId === undefined || b === boardId)))
     for (const board of boards) await this.serial(board, () => this.settleNow(board))
   }
 
-  /** The proposals of the board whose decision can't be settled yet. */
+  /** The proposals of the board whose decision can't be settled yet. `*` means an unknown receipt or folder could not be read. */
   private async settleNow(boardId: string): Promise<Set<string>> {
     const open = new Set<string>()
-    for (const { file, landed: known, note } of acceptNotes(this.opts.local)) {
+    const { entries, dirUnread } = acceptNotes(this.opts.local)
+    if (dirUnread) open.add('*')
+    for (const { file, proposalId, landed: known, note, unread } of entries) {
+      if (unread) {
+        open.add(proposalId ?? '*')
+        continue
+      }
       if (note && note.board !== boardId) continue
       if (!note) {
-        removeQuietly(file) // cut short while it was written, so before the board was
+        // Only an un-landed note can be a cut-short initial write before the board was saved; landed notes fail closed above.
+        removeQuietly(file)
         continue
       }
       const landed = known || this.opts.landed(boardId, note.rev, note.after)
@@ -562,7 +730,20 @@ export class ProposalStore {
         continue
       }
       const at = landed && !known ? await this.markLanded(file) : file
-      const settled = landed === true && (await this.record(boardId, note.proposal, note.outcomes, note.at).then((r) => r.ok || r.error !== 'busy', () => false))
+      let settled = false
+      if (landed === true) {
+        const recorded = await this.record(boardId, note.proposal, note.outcomes, note.at).catch(() => null)
+        if (recorded?.ok || recorded?.error === 'not-found') {
+          settled = true
+        } else if (recorded?.error === 'invalid-outcomes') {
+          // Only retire a landed receipt when the proposal file already records every one of its outcomes as accepted.
+          const current = await this.read(boardId, note.proposal).catch(() => null)
+          settled = Boolean(
+            current?.ok &&
+            note.outcomes.every((e) => current.value.proposal.items.find((i) => i.n === e.n)?.outcome?.state === 'accepted'),
+          )
+        }
+      }
       if (settled) removeQuietly(at)
       else open.add(note.proposal)
     }

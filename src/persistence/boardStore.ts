@@ -131,6 +131,8 @@ export class MissingAssetError extends Error {
 export const BEING_EDITED = 'This board is being edited on the computer, so try again in a moment.'
 /** Rule D3: a phone's Accept of what was decided meanwhile, there or on another phone. Nothing was written. */
 export const ALREADY_DECIDED = 'This was already accepted or rejected, so nothing was saved.'
+/** An Accept of a proposal another one has replaced. Nothing was written. */
+export const SUPERSEDED = 'This was combined into another proposal, so nothing was saved.'
 
 /** Storage did not become available in time (another tab is holding it). Nothing was written; retry later. */
 export class StorageBusyError extends Error {
@@ -259,7 +261,7 @@ const ASSETS = 'assets'
 /** There is a single board; the key leaves room for a board list later. */
 const CURRENT_BOARD = 'current'
 const DEFAULT_DEADLINE_MS = 5000
-const SUPERSEDED = 'A newer save replaced this one before it could be written.'
+const OVERTAKEN = 'A newer save replaced this one before it could be written.'
 
 /** As written. On read every field is untrusted. */
 interface BoardRow {
@@ -610,7 +612,7 @@ export class IndexedDbBoardStore implements BoardStore {
               return
             }
             if (attempt !== this.fenceSeq) {
-              failure = new StorageBusyError(SUPERSEDED)
+              failure = new StorageBusyError(OVERTAKEN)
               abortQuietly(tx)
               return
             }
@@ -641,7 +643,7 @@ export class IndexedDbBoardStore implements BoardStore {
             }
             void this.adopt(db)
             if (rev !== null) resolve({ token: { kind: 'rev', rev } })
-            else if (attempt !== this.fenceSeq) reject(new StorageBusyError(SUPERSEDED)) // a newer save owns the board now
+            else if (attempt !== this.fenceSeq) reject(new StorageBusyError(OVERTAKEN)) // a newer save owns the board now
             else resolve({ db }) // no upgrade ran: the database was already promoted
           }
           req.onerror = (event) => {
@@ -651,7 +653,7 @@ export class IndexedDbBoardStore implements BoardStore {
             if (failure === null && req.error?.name === 'VersionError') {
               // Another tab promoted the database past `version` first (to 3 while this
               // save asked for 2): nothing to upgrade, so write on the regular path.
-              if (attempt !== this.fenceSeq) reject(new StorageBusyError(SUPERSEDED))
+              if (attempt !== this.fenceSeq) reject(new StorageBusyError(OVERTAKEN))
               else this.open().then((db) => resolve({ db }), reject)
               return
             }

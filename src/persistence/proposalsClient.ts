@@ -4,6 +4,7 @@
  * store's own request as the note calls are (`noteApi.ts`), so each carries the folder's key and the token
  * cookie. Only a board kept in a folder has one; the browser's own storage never asks for a proposal (T29).
  */
+import type { ListedProposal } from '../model/proposals/index.ts'
 import { isVideoMime, type StoredAsset } from '../model/types.ts'
 import { imageNameOfFile, imageTypeOfFileName } from '../model/vaultNames.ts'
 import type { ProposalListAnswer, ProposalOutcomeEntry, ProposalOutcomesAnswer } from './vaultApi.ts'
@@ -13,6 +14,8 @@ export type { ProposalListAnswer, ProposalOutcomeEntry, ProposalOutcomesAnswer }
 export interface ProposalsApi {
   /** `GET /api/boards/<file>/proposals`: the board's proposals, oldest first, and where their images are (T39). */
   list(boardFile: string, state?: 'pending' | 'all'): Promise<ProposalListAnswer>
+  /** One proposal as the folder has it now, decided and replaced ones included; null when the board has none of that id, undefined when Yuriful could not say. */
+  find?(boardFile: string, id: string): Promise<ListedProposal | null | undefined>
   /** `POST /api/boards/<file>/proposals/<id>/outcomes`: the tab's decisions, all or nothing. */
   decide(boardFile: string, id: string, outcomes: readonly ProposalOutcomeEntry[]): Promise<ProposalOutcomesAnswer>
   /** `GET /api/assets/<file>`: a proposed image's bytes, kept under its id (T39); null when the file is gone. */
@@ -51,8 +54,13 @@ export function createProposalsApi(request: (path: string, init?: RequestInit) =
     if (typeof answer !== 'object' || answer === null || Array.isArray(answer) || typeof (answer as { ok?: unknown }).ok !== 'boolean') throw new ProposalRequestError(res.status)
     return answer as T
   }
+  const list: ProposalsApi['list'] = (boardFile, state) => call<ProposalListAnswer>(`${boardPath(boardFile)}${state === undefined ? '' : `?state=${state}`}`)
   return {
-    list: (boardFile, state) => call<ProposalListAnswer>(`${boardPath(boardFile)}${state === undefined ? '' : `?state=${state}`}`),
+    list,
+    find: async (boardFile, id) => {
+      const all = await list(boardFile, 'all')
+      return all.ok ? all.proposals.find((p) => p.id === id) ?? null : undefined
+    },
     decide: (boardFile, id, outcomes) =>
       call<ProposalOutcomesAnswer>(`${boardPath(boardFile)}/${encodeURIComponent(id)}/outcomes`, {
         method: 'POST',

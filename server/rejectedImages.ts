@@ -2,8 +2,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
-import { parseProposal, type Proposal, type ProposalItem } from '../src/model/proposals/index.ts'
-import { findImageFile, reducedId } from '../src/model/vaultNames.ts'
+import { parseProposal, supersessions, type Proposal, type ProposalItem } from '../src/model/proposals/index.ts'
+import { findImageFiles, reducedId } from '../src/model/vaultNames.ts'
 import { companionPath } from './imageCompanion.ts'
 
 function plainDir(dir: string): boolean {
@@ -74,9 +74,11 @@ export function proposalAssets(row: ProposalItem): string[] {
   return row.kind === 'add-image' ? [row.asset] : []
 }
 
-function protectProposal(p: Proposal, candidates: Set<string>): void {
+/** `replaced`: another proposal took this one's place, so a row nobody decided can never be accepted. */
+function protectProposal(p: Proposal, candidates: Set<string>, replaced = false): void {
   for (const row of p.items) {
-    if (p.inbox || row.outcome?.state !== 'rejected') {
+    const gone = row.outcome ? row.outcome.state === 'rejected' : replaced
+    if (p.inbox || p.captures?.some(c => c.n === row.n) || !gone) {
       for (const id of proposalAssets(row)) candidates.delete(reducedId(id))
     }
   }
@@ -85,10 +87,17 @@ function protectProposal(p: Proposal, candidates: Set<string>): void {
 /** Check all candidates together. Unlike the normal lists, unreadable content must stop cleanup. */
 function protectReferences(folder: string, candidates: Set<string>, replay: (file: string) => unknown): void {
   const internal = path.join(folder, '.yuriful')
+  const boards = new Map<string, Proposal[]>()
   for (const file of files(path.join(internal, 'proposals'), /\.json$/i)) {
     const p = parseProposal(JSON.parse(read(file).toString('utf8')))
     if (!p) throw Error('Cannot check proposal')
-    protectProposal(p, candidates)
+    const list = boards.get(p.board)
+    if (list) list.push(p)
+    else boards.set(p.board, [p])
+  }
+  for (const proposals of boards.values()) {
+    const replaced = supersessions(proposals)
+    for (const p of proposals) protectProposal(p, candidates, replaced.has(p.id))
   }
   if (!candidates.size) return
 
@@ -153,9 +162,9 @@ export function settleReceipts(folder: string, local: string, uploads: { id: str
   if (!candidates.size) return
   protectReferences(folder, candidates, replay)
   const assets = path.join(folder, 'assets')
-  const names = fs.readdirSync(assets)
+  const filesById = findImageFiles(candidates, fs.readdirSync(assets))
   for (const key of candidates) {
-    const file = findImageFile(key, names)
+    const file = filesById.get(key)
     if (!file) continue
     const receipt = path.join(dir, key)
     const picture = path.join(assets, file)

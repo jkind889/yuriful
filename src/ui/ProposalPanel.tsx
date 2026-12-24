@@ -4,8 +4,8 @@ import { canDecideIn } from '../editor/Editor.ts'
 import type { Editor, EditorState } from '../editor/Editor.ts'
 import { NO_PROPOSALS } from '../editor/pendingProposals.ts'
 import type { Decided, PendingProposal, PendingRow } from '../editor/pendingProposals.ts'
-import { changeRefs, itemWords, proposedWords } from '../model/proposals/index.ts'
-import type { Proposal, ProposalItem } from '../model/proposals/index.ts'
+import { changeRefs, combinedWords, itemWords, proposedWords } from '../model/proposals/index.ts'
+import type { ListedProposal, Proposal, ProposalItem } from '../model/proposals/index.ts'
 import { proposalPreviewUrl } from '../persistence/proposalsClient.ts'
 import { acceptWith } from './acceptWith.ts'
 
@@ -58,7 +58,7 @@ const rowKey = (id: string, n: number) => `${id}:${n}`
 
 /** Space and Enter on a control or a row of the panel belong to it, never to the canvas (no pan held, no caption opened). */
 const ownsKey = (e: ReactKeyboardEvent<HTMLElement>) =>
-  (e.key === ' ' || e.key === 'Enter') && e.target instanceof Element && e.target !== e.currentTarget && e.target.closest('button, input, label, [data-key]') !== null
+  (e.key === ' ' || e.key === 'Enter') && e.target instanceof Element && e.target !== e.currentTarget && e.target.closest('button, input, label, summary, [data-key]') !== null
 
 /** The control that had the focus, by the row or proposal it belongs to (T62). */
 type Focused = { key: string; ctl: string }
@@ -189,12 +189,13 @@ export function ProposalPanel({ editor, state, id, onClose, openVersions, boardF
             return (
               <section key={pid} className="proposal" data-proposal={pid} data-key={pid}>
                 <div className="proposal-head">
-                  <span className="proposal-author">{p.proposal.author.name}</span>
+                  <span className="proposal-author">{p.proposal.model ?? p.proposal.author.name}</span>
                   {openVersions && <button className="text-btn view-version" onClick={() => openVersions([pid])}>View version</button>}
                   <time className="proposal-time" dateTime={new Date(p.proposal.at).toISOString()}>
                     {timeOf(p.proposal.at)}
                   </time>
                 </div>
+                {p.proposal.supersedes && <p className="proposal-combined">{combinedWords(p.proposal.supersedes.length)}</p>}
                 <p className="proposal-reason">{p.proposal.reason}</p>
                 {boardFile && p.proposal.preview?.overview && (
                   <ProposalPreview key={boardFile} boardFile={boardFile} boardId={p.proposal.board} pid={pid} hasClose={!!p.proposal.preview.close} />
@@ -204,6 +205,7 @@ export function ProposalPanel({ editor, state, id, onClose, openVersions, boardF
                     {p.proposal.warnings.map((warning, i) => <li key={i}>{warning}</li>)}
                   </ul>
                 )}
+                <Provenance proposal={p.proposal} />
                 <ol className="proposal-rows">
                   {p.rows.map((row) => {
                     const item = p.proposal.items.find((i) => i.n === row.n)
@@ -254,6 +256,50 @@ export function ProposalPanel({ editor, state, id, onClose, openVersions, boardF
     </aside>
   )
 }
+
+
+/** Where a proposal comes from, folded. Left out when nothing beyond its author is known; what is unknown is left out too. */
+function Provenance({ proposal }: { proposal: ListedProposal }) {
+  const { author, model, checks, contributors, run } = proposal
+  if (!model && !checks && !contributors) return null
+  const client = model && author.name !== model ? author.name : null
+  return (
+    <details className="proposal-details">
+      <summary data-ctl="details">Details</summary>
+      <dl>
+        {contributors && (
+          <>
+            <dt>Made from</dt>
+            {contributors.map((from) => (
+              <dd key={from.id}>
+                {from.model ?? from.agent}
+                {from.model && from.agent !== from.model && ` · ${from.agent}`}
+                <Session run={from.run} />
+              </dd>
+            ))}
+          </>
+        )}
+        {client && (
+          <>
+            <dt>Client</dt>
+            <dd>{client}</dd>
+          </>
+        )}
+        {checks && (
+          <>
+            <dt>Preview checks</dt>
+            <dd>Passed</dd>
+          </>
+        )}
+        <dt>Session</dt>
+        <dd title={run}>{run.slice(0, 8)}</dd>
+      </dl>
+    </details>
+  )
+}
+
+/** Tells two sessions of the same agent apart. */
+const Session = ({ run }: { run: string }) => <span className="proposal-session" title={run}>{run.slice(0, 8)}</span>
 
 function ProposalPreview({ boardFile, boardId, pid, hasClose }: { boardFile: string; boardId: string; pid: string; hasClose: boolean }) {
   const [view, setView] = useState<'close' | 'overview'>(hasClose ? 'close' : 'overview')

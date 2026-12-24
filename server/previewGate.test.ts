@@ -6,6 +6,7 @@ import { newId } from '../src/model/id.ts'
 import {
   PASS_TTL_MS, boardDraftFingerprint, canonicalJson, createPreviewGate, noBoardPass, noProposalPass,
   proposalChangesFingerprint, sha256Hex,
+  waitingChanged,
 } from './previewGate.ts'
 import {
   apiRequest, makePng, postDraft, saveUpdatedBoard, startProposalServer, stubPreviewRenderer,
@@ -162,7 +163,7 @@ it('binds the exact changes to the agent, board and revision, once even with con
   expect((await submit()).json).toEqual(noProposalPass)
 })
 
-it('preserves another agent’s pass through waiting proposals, invalidates look and pass on a save', async () => {
+it('asks an agent to preview again once another proposal waits, invalidates look and pass on a save', async () => {
   const { s, preview, submit } = await fixture()
   for (const agent of ['A', 'B']) {
     await preview(undefined, agent)
@@ -170,6 +171,9 @@ it('preserves another agent’s pass through waiting proposals, invalidates look
     if (agent === 'B') expect((await preview([...addition, ...addition], agent)).status).toBe(200)
   }
   expect((await submit()).status).toBe(201)
+  // A's text now waits where B's preview put its own.
+  expect((await submit('B')).json).toEqual(waitingChanged)
+  expect((await preview(addition, 'B')).status).toBe(200)
   expect((await submit('B')).status).toBe(201)
   await saveUpdatedBoard(s, { ...s.boardDoc, title: 'Updated studio' }, s.boardRev)
   const current = (await s.vault.list()).boards.find(b => b.id === s.boardId)!

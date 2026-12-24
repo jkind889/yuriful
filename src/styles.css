@@ -2723,6 +2723,39 @@ button.note-pill {
   max-height: calc(94dvh - 56px);
   object-fit: contain;
 }
+.proposal-combined {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.proposal-details {
+  margin: 0 0 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.proposal-details summary {
+  width: fit-content;
+  cursor: pointer;
+}
+.proposal-details dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 3px 12px;
+  margin: 6px 0 0;
+}
+.proposal-details dt,
+.proposal-details dd {
+  margin: 0;
+}
+.proposal-details dd {
+  grid-column: 2;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.proposal-session {
+  margin-left: 6px;
+  color: var(--muted);
+}
 .proposal-warnings {
   --warning-ink: var(--warn);
   margin: 0 0 8px;

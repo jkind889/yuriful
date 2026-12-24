@@ -5,6 +5,7 @@
  * `Editor` draws the board and gives a `PhoneBoard`; `PhoneApp` owns the gestures and which sheet is
  * open; `CardView`, `BoardPicker` and `DecisionSheet` only show what they are given.
  */
+import type { ListedProposal, Proposal } from '../model/proposals/index.ts'
 import type { Viewport } from '../model/types.ts'
 import type { TextRecord } from '../model/types.ts'
 import type { Point } from '../model/viewport.ts'
@@ -75,6 +76,12 @@ export type PhoneDecision =
       kind: 'proposal'
       id: string
       agent: string
+      /** The proposals this one took the place of, when it was combined from several. */
+      replaces?: string[]
+      model?: string
+      run?: string
+      checks?: Proposal['checks']
+      contributors?: ListedProposal['contributors']
       /** The agent's own reason. */
       reason: string
       changes: PhoneChange[]

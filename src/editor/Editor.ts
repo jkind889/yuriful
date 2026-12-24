@@ -84,7 +84,7 @@ import { pastedImageName } from '../model/vaultNames.ts'
 import { Autosaver } from '../persistence/autosave.ts'
 import type { AutosaverOptions } from '../persistence/autosave.ts'
 import { SETTLE_ON_LEAVE, settleFocusedField } from './settleOnLeave.ts'
-import { ABSENT, ALREADY_DECIDED, BoardConflictError, VaultUnreachableError } from '../persistence/boardStore.ts'
+import { ABSENT, ALREADY_DECIDED, BoardConflictError, SUPERSEDED, VaultUnreachableError } from '../persistence/boardStore.ts'
 import type { BoardStore, LoadedBoard } from '../persistence/boardStore.ts'
 import { describeLoadFailure, hydrateBoard } from '../persistence/hydrate.ts'
 import type { BoardOpening, CopyOffer } from '../persistence/firstCopy.ts'
@@ -2591,6 +2591,7 @@ export class Editor {
     }
     // T31, T32: the rows follow the board, once nothing is in the middle of happening.
     this.pending?.refresh()
+    if (this.refusedAccepts.length > 0) queueMicrotask(() => this.settleRefusedAccepts())
   }
 
   // ---- canvas events -----------------------------------------------------------
@@ -6951,6 +6952,13 @@ export class Editor {
     if (!pending || !this.canDecide()) return NOTHING_DECIDED
     await pending.settled(id) // T39, T42: the pictures and notes it needs
     if (this.disposed || !this.canDecide()) return NOTHING_DECIDED
+    const gone = this.viewer ? null : await pending.goneBeforeAccept(id, rows)
+    if (this.disposed || !this.canDecide()) return NOTHING_DECIDED
+    if (gone) {
+      const why = gone === 'superseded' ? SUPERSEDED : ALREADY_DECIDED
+      this.notify('info', why)
+      return refused(why)
+    }
     this.finishEditing()
     if (!this.canDecide()) return NOTHING_DECIDED
     const base = this.versionBoard()
@@ -6983,8 +6991,78 @@ export class Editor {
       const why = await this.saveAccepted(this.viewer, id, outcomes, scene, base, result.board)
       if (why !== null) return { applied: [], notApplied: outcomes.map(({ n }) => ({ n, why })) }
       pending.taken(id, outcomes)
-    } else pending.decided(id, outcomes)
+    } else {
+      const acceptId = this.nextAcceptId++
+      const baseAssets = referencedAssetIds(base.objects)
+      const unbackedVideoAssets = [...new Set(
+        result.board.objects.flatMap((o) =>
+          o.type === 'video' && !baseAssets.has(o.assetId) && !(this.assets.bytes(o.assetId)?.bytes.byteLength) ? [o.assetId] : [],
+        ),
+      )]
+      this.acceptSteps.set(acceptId, { proposalId: id, before: scene, after: this.history.current, unbackedVideoAssets })
+      if (this.acceptSteps.size > 20) this.acceptSteps.delete(this.acceptSteps.keys().next().value!)
+      pending.decided(id, outcomes, acceptId)
+    }
     return { applied: result.applied, notApplied: plan.notApplied }
+  }
+
+  /** Monotonic key per local Accept batch so a delayed refusal never undoes another row's Accept. */
+  private nextAcceptId = 1
+  /** The board before and after each local Accept batch, to take it back if Yuriful never records it. */
+  private readonly acceptSteps = new Map<number, { proposalId: string; before: Scene; after: Scene; unbackedVideoAssets: readonly string[] }>()
+  private readonly refusedAccepts: Array<{ acceptId?: number; id: string; why: 'superseded' | 'decided' }> = []
+
+  /**
+   * Takes back an Accept that Yuriful refused for good, once nothing is in the middle of happening. The step is
+   * undone only while it is the last thing done to the board. After any later edit the board stays as it is
+   * (except scrubbing any URL-only video assets introduced by the refused Accept — originals, duplicates, and
+   * history entries — so later edits stay savable and Undo cannot restore a deleted video), and the person is
+   * told what is on it.
+   */
+  private settleRefusedAccepts() {
+    while (this.refusedAccepts.length > 0 && this.canDecide() && this.text.editedTarget() === null) {
+      const { acceptId, id, why } = this.refusedAccepts.shift()!
+      const key = acceptId ?? [...this.acceptSteps.entries()].find(([, s]) => s.proposalId === id)?.[0]
+      const step = key !== undefined ? this.acceptSteps.get(key) : undefined
+      if (key !== undefined) this.acceptSteps.delete(key)
+      if (!step) continue
+      const stillUnbacked = new Set(step.unbackedVideoAssets.filter((aid) => !(this.assets.bytes(aid)?.bytes.byteLength)))
+      const scrubHistory = () => {
+        if (stillUnbacked.size === 0) return false
+        let scrubbed = false
+        this.history.map((s) => {
+          const next = scrubUnbackedVideos(s, stillUnbacked)
+          if (next !== s) scrubbed = true
+          return next
+        })
+        return scrubbed
+      }
+      if (this.history.current === step.before) {
+        scrubHistory()
+        continue
+      }
+      const lead = why === 'superseded' ? 'This proposal was combined into another one' : 'This proposal was decided on another device'
+      if (this.history.current !== step.after) {
+        const beforeScrub = this.history.current
+        if (scrubHistory()) {
+          if (!sceneEqual(beforeScrub, this.history.current)) {
+            const cur = this.history.current
+            this.applyRecords({ frames: cur.frames, objects: cur.objects, ...(cur.wires && cur.wires.length > 0 && { wires: cur.wires }) })
+            this.autosaver.markDirty()
+            this.syncState()
+          }
+          this.notify('info', `${lead}. Its video was removed so your other edits can save.`)
+          continue
+        }
+        this.notify('info', `${lead}. What you accepted is still on the board.`)
+        continue
+      }
+      this.undo()
+      this.history.forgetRedo()
+      scrubHistory()
+      this.syncState()
+      this.notify('info', `${lead}, so your Accept was undone.`)
+    }
   }
 
   /** T34: rejects the rows `rows` of the proposal `id` (all still undecided when none are named). Changes nothing on the board and leaves a text edit open. */
@@ -7130,7 +7208,7 @@ export class Editor {
     this.applyRecords(scene)
     this.history.reset(scene)
     this.syncState()
-    const decided = saved.kind === 'error' && saved.message === ALREADY_DECIDED
+    const decided = saved.kind === 'error' && (saved.message === ALREADY_DECIDED || saved.message === SUPERSEDED)
     if (decided || saved.kind === 'unavailable') {
       // The store can't read past an earlier save whose answer was lost. Reading the whole board can.
       if (!(await this.catchUp())) {
@@ -7138,7 +7216,7 @@ export class Editor {
         await this.catchUp()
       }
       if (decided) await this.pending?.ask()
-      return decided ? ALREADY_DECIDED : CHANGED_MEANWHILE
+      return decided ? saved.message : CHANGED_MEANWHILE
     }
     if (saved.kind === 'error' && !saved.unreachable) return saved.message
     this.unanswered = id
@@ -7259,6 +7337,10 @@ export class Editor {
       hasKeyframe: (id) => this.storedKeyframes.has(id),
       takeKeyframe: (asset) => {
         if (!this.assets.get(asset.id)) this.storedKeyframes.set(asset.id, asset)
+      },
+      acceptRefused: (id, why, acceptId) => {
+        this.refusedAccepts.push({ acceptId, id, why })
+        this.settleRefusedAccepts()
       },
       changed: () => {
         this.renderPending()
@@ -7774,4 +7856,25 @@ function noteTime(at: number): string {
 /** Corner (and side) scaling, as opposed to moving, rotating or changing a text's wrap width. */
 function isScaleAction(transform: Transform): boolean {
   return transform.action === 'scale' || transform.action === 'scaleX' || transform.action === 'scaleY'
+}
+
+/** Removes any video whose asset id is in `assets` (originals and duplicates), detaches its captions, and drops its wires. */
+function scrubUnbackedVideos(scene: Scene, assets: ReadonlySet<string>): Scene {
+  const drop = new Set<string>()
+  for (const o of scene.objects) {
+    if (o.type === 'video' && assets.has(o.assetId)) drop.add(o.id)
+  }
+  if (drop.size === 0) return scene
+  const objects = scene.objects
+    .filter((o) => !drop.has(o.id))
+    .map((o) => {
+      if (o.type !== 'text' || !o.captionOf || !drop.has(o.captionOf)) return o
+      const next = { ...o }
+      delete next.captionOf
+      delete next.captionSide
+      delete next.captionPosition
+      return next
+    })
+  const wires = scene.wires ? wiresWithout(scene.wires, drop) : undefined
+  return { ...scene, objects, ...(wires && wires.length > 0 ? { wires } : { wires: undefined }) }
 }

@@ -218,7 +218,7 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
       list_undescribed: [],
       claim_images: [],
       describe_image: ['asset', 'description'],
-      find_similar: ['board', 'item'],
+      find_similar: [],
       list_stash: [],
       capture: [],
       sort_stash: ['id', 'group'],
@@ -227,17 +227,21 @@ describe('R40, R26: tool list, descriptions, schemas and fixed notices', () => {
     // L11: arguments a tool may be given, and the kind of each (every required one is a string but
     // propose_changes's changes, which is a list).
     const optionalSpecs: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-      preview_proposal: { changes: 'array' },
+      preview_proposal: { changes: 'array', supersedes: 'array', request: 'string' },
+      propose_changes: { supersedes: 'array', request: 'string', model: 'string' },
       preview_board: { style: 'object' },
       create_board: { style: 'object' },
       read_picture: { board: 'string', labels: 'boolean', width: 'integer' },
-      list_proposals: { board: 'string', state: 'string' },
-      list_requests: { board: 'string' },
+      list_proposals: { board: 'string', state: 'string', review: 'boolean' },
+      list_requests: { board: 'string', review: 'boolean' },
       answer_request: { proposal: 'string', arrangements: 'array' },
-      list_replies: { board: 'string' },
-      claim_images: { limit: 'integer' },
+      ask_question: { proposal: 'string', model: 'string' },
+      list_replies: { board: 'string', scope: 'string' },
+      list_undescribed: { scope: 'string' },
+      claim_images: { limit: 'integer', scope: 'string' },
+      find_similar: { board: 'string', item: 'string', asset: 'string', scope: 'string' },
       capture: { text: 'string', url: 'string', image: 'string', video: 'string' },
-      propose_capture: { frame: 'string', reason: 'string' },
+      propose_capture: { frame: 'string', reason: 'string', request: 'string', model: 'string' },
     }
     const requiredTypes: Readonly<Record<string, Readonly<Record<string, string>>>> = {
       propose_changes: { changes: 'array' },
@@ -864,6 +868,12 @@ describe('L11, spec rules 31 and 33: the live tools on a folder Yuriful is not r
       ['describe_image', { asset: 'a.png', description: '' }, 'describe_image needs “description”: what the picture shows, in plain text.'],
       ['find_similar', { board: 'Blonde review' }, 'find_similar needs “item”: a frame’s name, a short label code, or the id of a frame or item.'],
       ['find_similar', { item: 'K4' }, 'find_similar needs “board”: a board’s file name or its title.'],
+      ['find_similar', { board: 'Blonde review', item: 'K4', asset: 'a' }, 'find_similar takes “board” and “item”, or “asset” alone.'],
+      ['find_similar', { asset: 'a', scope: 'notes' }, '“scope” of find_similar must be “boards” or “stash” or “all”.'],
+      ['list_undescribed', { scope: 'mine' }, '“scope” of list_undescribed must be “boards” or “stash” or “all”.'],
+      ['claim_images', { scope: 'mine' }, '“scope” of claim_images must be “boards” or “stash” or “all”.'],
+      ['list_replies', { scope: 'boards' }, '“scope” of list_replies must be “mine” or “all”.'],
+      ['preview_proposal', { board: 'Blonde review', supersedes: ['a'] }, 'preview_proposal needs “changes” with “supersedes” or “request”.'],
     ]
     for (const [name, args, sentence] of cases) expect(await callTool(dir, name, args), `${name} ${JSON.stringify(args)}`).toEqual({ isError: true, text: `${CONTENT_NOTICE}\n\n${sentence}` })
     expect(snapshotFolderWithMtimes(dir)).toBe(before)
