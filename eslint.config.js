@@ -6,13 +6,14 @@ import reactHooks from 'eslint-plugin-react-hooks'
 import tseslint from 'typescript-eslint'
 
 // `npm run lint` keeps its results in .vite/eslint and reuses them for files whose content is unchanged.
-// ESLint discards them when this config changes. The lockfile is part of the config so that updating a
-// plugin or parser discards them too: eslint-plugin-react-hooks reports the wrong version of itself.
-const lockfile = createHash('sha256').update(readFileSync(new URL('package-lock.json', import.meta.url))).digest('hex')
+// ESLint discards them when this config changes. npm's record of what is installed is part of the config so
+// that updating a plugin or parser discards them too: eslint-plugin-react-hooks reports the wrong version of
+// itself, and package-lock.json changes before `npm ci` has installed anything.
+const installed = createHash('sha256').update(readFileSync(new URL('node_modules/.package-lock.json', import.meta.url))).digest('hex')
 
 export default tseslint.config(
   { ignores: ['dist', '.qa', '.vite', 'node_modules', 'test-results', 'playwright-report', 'blob-report'] },
-  { settings: { lockfile } },
+  { settings: { installed } },
   {
     files: ['**/*.{ts,tsx}'],
     extends: [js.configs.recommended, ...tseslint.configs.recommended, reactHooks.configs.flat.recommended],
