@@ -16,7 +16,7 @@
     "yuriful": "node server/yuriful.mjs",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "lint": "eslint .",
+    "lint": "eslint . --cache --cache-strategy content --cache-location .vite/eslint/",
     "typecheck": "tsc -b --noEmit",
     "test": "vitest run",
     "test:all": "node e2e/test-all.mjs",

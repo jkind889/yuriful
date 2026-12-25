@@ -1,10 +1,18 @@
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import js from '@eslint/js'
 import globals from 'globals'
 import reactHooks from 'eslint-plugin-react-hooks'
 import tseslint from 'typescript-eslint'
 
+// `npm run lint` keeps its results in .vite/eslint and reuses them for files whose content is unchanged.
+// ESLint discards them when this config changes. The lockfile is part of the config so that updating a
+// plugin or parser discards them too: eslint-plugin-react-hooks reports the wrong version of itself.
+const lockfile = createHash('sha256').update(readFileSync(new URL('package-lock.json', import.meta.url))).digest('hex')
+
 export default tseslint.config(
   { ignores: ['dist', '.qa', '.vite', 'node_modules', 'test-results', 'playwright-report', 'blob-report'] },
+  { settings: { lockfile } },
   {
     files: ['**/*.{ts,tsx}'],
     extends: [js.configs.recommended, ...tseslint.configs.recommended, reactHooks.configs.flat.recommended],
