@@ -614,9 +614,10 @@ test.describe('moving and resizing frames', () => {
       // Only the run outside the canvas can edge-pan. The second button must never pan.
       expect(doc.viewport).toMatchObject({ zoom: 1, panX: 0 })
       expect(doc.viewport.panY).toBeGreaterThanOrEqual(0)
-      expect(frameOf(doc, 'A').top).toBeCloseTo(260 - doc.viewport.panY, 2)
+      // Places are stored to two decimals and the pan is not, so they can differ by exactly half a hundredth.
+      expect(Math.abs(frameOf(doc, 'A').top - (260 - doc.viewport.panY))).toBeLessThan(0.0051)
       expect(obj(doc, 'member')).toMatchObject({ left: 510, frameId: 'A' })
-      expect(obj(doc, 'member').top).toBeCloseTo(310 - doc.viewport.panY, 2)
+      expect(Math.abs(obj(doc, 'member').top - (310 - doc.viewport.panY))).toBeLessThan(0.0051)
 
       await waitSaved(page)
       const settled = await snapshotIdb(page)

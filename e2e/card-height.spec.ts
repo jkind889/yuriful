@@ -1009,7 +1009,9 @@ test('a drawn box’s minimum height counts for nothing while its height is fixe
 const exactOf = (page: Page, id: string) => page.evaluate((id) => window.__cards.scroll(id)!, id)
 
 for (const zoom of [0.5, 4]) {
-  test(`fine wheel scrolling moves the text by exactly the sum of the wheel's distances, and stops exactly at the ends (zoom ${zoom})`, async ({ page }) => {
+  // The real gesture window: on a busy machine these events arrive further apart than the shortened one, and those sent
+  // past the end would then start a new gesture and pan the board.
+  test(`fine wheel scrolling moves the text by exactly the sum of the wheel's distances, and stops exactly at the ends (zoom ${zoom})`, { tag: '@wheel-timing' }, async ({ page }) => {
     const view = { zoom, panX: 350 - 260 * zoom, panY: 140 - 150 * zoom }
     const { errors } = await open(page, [textRec('c', 260, 150, { height: 150 })], { view })
     const p = await pt(page, 300, 175)

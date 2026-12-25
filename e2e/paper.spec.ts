@@ -10,7 +10,7 @@
  */
 import { expect, test } from './fixtures.ts'
 import type { Page } from '@playwright/test'
-import { quickBoardSaves, AUTOSAVE_QUIET_MS, waitAutosaveQuiet, dbVersion, decodePng, drag, editedText, openApp, openBlank, seedMilestone1, seedRaw, snapshotIdb, storedDoc, storedWhen, withoutSizes } from './helpers.ts'
+import { quickBoardSaves, AUTOSAVE_QUIET_MS, waitAutosaveQuiet, dbVersion, decodePng, drag, editedText, openApp, openBlank, seedMilestone1, seedRaw, snapshotIdb, storedDoc, storedWhen, waitSaved, withoutSizes } from './helpers.ts'
 import type { SeedAsset, StoredBoard, StoredObject, View } from './helpers.ts'
 
 test.beforeEach(quickBoardSaves)
@@ -694,12 +694,14 @@ test('a larger font size raises a fixed height below the least one for it, in th
       await paperButton(page).click()
       expect(await page.evaluate((id) => window.__paper.record(id).height, id)).toBe(96)
       await paperButton(page).click()
+      await waitSaved(page) // the save of "off" may land first
       await agree(`${id} off and on`)
       await page.getByRole('button', { name: 'Undo', exact: true }).click() // not Ctrl+Z: the Font size field has the keyboard
       await page.getByRole('button', { name: 'Undo', exact: true }).click()
     }
     await page.getByRole('button', { name: 'Undo', exact: true }).click()
     await storedWhen(page, (d) => byId(d, id).fontSize === 24)
+    await waitSaved(page) // an earlier save can hold the same size
     expect(byId(await storedDoc(page), id)).toEqual(rec) // the size and the height come back together
     // While the text is edited.
     const into = await pt(page, left + (surface ? 24 : 0) + 20, 100 + (surface ? 18 : 0) + 12)
@@ -714,6 +716,7 @@ test('a larger font size raises a fixed height below the least one for it, in th
     await expect.poll(async () => (await probe(page)).editing).toBe(false)
     await page.getByRole('button', { name: 'Undo', exact: true }).click()
     await storedWhen(page, (d) => byId(d, id).fontSize === 24)
+    await waitSaved(page) // an earlier save can hold the same size
     expect(byId(await storedDoc(page), id)).toEqual(rec)
   }
   expect(errors).toEqual([])
