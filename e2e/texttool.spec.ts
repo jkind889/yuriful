@@ -302,7 +302,8 @@ test.describe('cancelling, other buttons, single use', () => {
     await drag(page, at(520, 150), at(700, 200)) // inside the frame: a box, which it owns
     await page.keyboard.type('inside')
     await page.keyboard.press('Escape')
-    doc = await storedWhen(page, (d) => texts(d).length === 2)
+    doc = await storedWhen(page, (d) => texts(d).some((t) => t.text === 'inside')) // a save may land while it is typed
+    expect(texts(doc)).toHaveLength(2)
     expect(doc.objects.find((o) => o.text === 'inside')).toMatchObject({ left: 520, top: 150, width: 180, frameId: 'F' })
     expect(errors).toEqual([])
   })

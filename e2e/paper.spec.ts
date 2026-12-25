@@ -694,6 +694,7 @@ test('a larger font size raises a fixed height below the least one for it, in th
       await paperButton(page).click()
       expect(await page.evaluate((id) => window.__paper.record(id).height, id)).toBe(96)
       await paperButton(page).click()
+      await storedWhen(page, (d) => byId(d, id).height === least) // the save of "off" may land first
       await agree(`${id} off and on`)
       await page.getByRole('button', { name: 'Undo', exact: true }).click() // not Ctrl+Z: the Font size field has the keyboard
       await page.getByRole('button', { name: 'Undo', exact: true }).click()
